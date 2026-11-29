@@ -1,4 +1,7 @@
 import express from 'express'
+import path from 'path'
+import fs from 'fs'
+import { fileURLToPath } from 'url'
 import { createServer } from 'http'
 import { Server as SocketIO } from 'socket.io'
 import cors from 'cors'
@@ -112,6 +115,20 @@ app.get('/api/health', (req, res) => res.json({
   githubConfigured: !!(process.env.GITHUB_TOKEN && !process.env.GITHUB_TOKEN.includes('your_')),
   authEnabled: true
 }))
+
+// Serve frontend production build if available
+const __filename = fileURLToPath(import.meta.url)
+const __dirname = path.dirname(__filename)
+const frontendDist = path.resolve(__dirname, '../../frontend/dist')
+
+if (fs.existsSync(frontendDist)) {
+  app.use(express.static(frontendDist))
+  app.get('*', (req, res, next) => {
+    if (req.path.startsWith('/api')) return next()
+    res.sendFile(path.join(frontendDist, 'index.html'))
+  })
+}
+
 app.use((req, res) => res.status(404).json({ error: `Route ${req.method} ${req.path} not found` }))
 app.use((err, req, res, next) => { console.error('[Server Error]', err); res.status(500).json({ error: 'Internal server error', message: err.message }) })
 
