@@ -371,7 +371,7 @@ async function runViaJudge0(language, code, stdin = '') {
       source_code: code,
       stdin: stdin || '',
     },
-    { timeout: 12000 }
+    { timeout: 7000 }
   )
 
   const data = res.data
@@ -418,7 +418,7 @@ async function runViaWandbox(language, code, stdin = '') {
       code,
       stdin: stdin || '',
     },
-    { timeout: 12000 }
+    { timeout: 7000 }
   )
 
   const data = res.data
@@ -543,7 +543,7 @@ async function runViaPiston(language, code, stdin = '') {
 
   const startTime = Date.now()
   const res = await axios.post('https://emkc.org/api/v2/piston/execute', payload, {
-    timeout: 15000,
+    timeout: 7000,
   })
 
   const run = res.data?.run || {}

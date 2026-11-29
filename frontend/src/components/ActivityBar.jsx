@@ -4,14 +4,15 @@ import useStore from '../store/useStore'
 import useAuthStore from '../store/authStore'
 import { authAPI } from '../services/api'
 import devsphereLogo from '../assets/Devsphere.jpg'
+import { Icons8Icon } from './Icons8Icon'
 import {
-  GitBranch, CheckSquare, Settings, BookOpen, User, LogOut, LogIn, UserPlus
+  User, LogOut, LogIn, UserPlus
 } from 'lucide-react'
 
 const navItems = [
-  { id: 'repositories', icon: GitBranch, label: 'Repositories' },
-  { id: 'tasks', icon: CheckSquare, label: 'Tasks' },
-  { id: 'docs', icon: BookOpen, label: 'Documentation' },
+  { id: 'repositories', iconName: 'git', label: 'Repositories' },
+  { id: 'tasks', iconName: 'task', label: 'Tasks' },
+  { id: 'docs', iconName: 'docs', label: 'Documentation' },
 ]
 
 export default function ActivityBar() {
@@ -52,7 +53,7 @@ export default function ActivityBar() {
       <div className="w-8 border-b border-ide-border mb-2" />
 
       {/* Navigation Icons (Repositories, Tasks, Documentation) */}
-      {navItems.map(({ id, icon: Icon, label }) => {
+      {navItems.map(({ id, iconName, label }) => {
         const isActive = isSidebarOpen && sidebarSection === id
         return (
           <button
@@ -67,7 +68,7 @@ export default function ActivityBar() {
               }
             `}
           >
-            <Icon size={18} />
+            <Icons8Icon name={iconName} size={18} />
           </button>
         )
       })}
@@ -152,7 +153,7 @@ export default function ActivityBar() {
             }
           `}
         >
-          <Settings size={18} />
+          <Icons8Icon name="settings" size={18} />
         </button>
       </div>
     </div>

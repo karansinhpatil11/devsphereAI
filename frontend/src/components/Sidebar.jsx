@@ -7,31 +7,11 @@ import {
   Link2, Unlink, Github
 } from 'lucide-react'
 import { githubAPI } from '../services/api'
+import { FileIcons8, Icons8Icon } from './Icons8Icon'
 
-// ── File Icon ─────────────────────────────────────────
+// ── File Icon with Real Icons8 Assets ─────────────────
 function FileIcon({ name }) {
-  const ext = name.split('.').pop()?.toLowerCase()
-  const iconMap = {
-    java: <span className="text-[12px] font-bold text-amber-400 select-none leading-none">☕</span>,
-    js: <span className="text-[10px] font-bold text-ide-yellow select-none">JS</span>,
-    jsx: <span className="text-[10px] font-bold text-ide-yellow select-none">JSX</span>,
-    ts: <span className="text-[10px] font-bold text-ide-blue select-none">TS</span>,
-    tsx: <span className="text-[10px] font-bold text-ide-blue select-none">TSX</span>,
-    py: <span className="text-[10px] font-bold text-sky-400 select-none">PY</span>,
-    cpp: <span className="text-[10px] font-bold text-cyan-400 select-none">C++</span>,
-    c: <span className="text-[10px] font-bold text-slate-300 select-none">C</span>,
-    go: <span className="text-[10px] font-bold text-teal-400 select-none">GO</span>,
-    rs: <span className="text-[10px] font-bold text-rose-400 select-none">RS</span>,
-    html: <span className="text-[10px] font-bold text-orange-400 select-none">HTML</span>,
-    css: <span className="text-[10px] font-bold text-blue-300 select-none">CSS</span>,
-    json: <span className="text-[10px] text-ide-yellow select-none">{'{}'}</span>,
-    sql: <span className="text-[10px] text-indigo-400 select-none">SQL</span>,
-    yml: <span className="text-[10px] text-ide-purple select-none">⚙</span>,
-    yaml: <span className="text-[10px] text-ide-purple select-none">⚙</span>,
-    xml: <span className="text-[10px] text-ide-red select-none">XML</span>,
-    md: <span className="text-[10px] text-ide-text select-none">MD</span>,
-  }
-  return iconMap[ext] || <FileCode size={13} className="text-ide-text" />
+  return <FileIcons8 filename={name} size={14} className="shrink-0" />
 }
 
 // ── Tree Node ─────────────────────────────────────────
@@ -69,8 +49,8 @@ function TreeNode({ node, depth = 0 }) {
               }
             </span>
             {node.expanded
-              ? <FolderOpen size={13} className="text-amber-400 shrink-0" />
-              : <Folder size={13} className="text-amber-400/80 shrink-0" />
+              ? <Icons8Icon name="folder-open" size={13} className="shrink-0" />
+              : <Icons8Icon name="folder" size={13} className="shrink-0" />
             }
           </>
         ) : (
@@ -633,7 +613,7 @@ export default function Sidebar() {
       <div className="p-2 mx-2 my-2 bg-ide-panel/85 border border-ide-border rounded-xl space-y-2 shrink-0">
         <div className="flex items-center justify-between">
           <div className="flex items-center gap-1.5 min-w-0">
-            <Github size={13} className="text-ide-accent shrink-0" />
+            <Icons8Icon name="github" size={15} className="shrink-0" />
             <div className="truncate">
               <span className="text-[9px] text-ide-text/40 block leading-tight uppercase font-semibold">GitHub Account</span>
               <span className="text-xs font-semibold text-ide-text-bright truncate block">
@@ -682,8 +662,8 @@ export default function Sidebar() {
       {showLinkModal && (
         <form onSubmit={handleLinkGithubAccount} className="p-2.5 mx-2 mb-2 bg-ide-bg border border-ide-accent/50 rounded-xl flex flex-col gap-2 shrink-0 slide-in">
           <div className="flex items-center justify-between">
-            <span className="text-[11px] text-ide-accent font-semibold flex items-center gap-1">
-              <Github size={12} /> Link GitHub Account
+            <span className="text-[11px] text-ide-accent font-semibold flex items-center gap-1.5">
+              <Icons8Icon name="github" size={14} /> Link GitHub Account
             </span>
             <button
               type="button"

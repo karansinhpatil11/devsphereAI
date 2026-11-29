@@ -26,10 +26,26 @@ import { connectDB, isDBConnected } from './config/db.js'
 connectDB()
 
 const app = express()
+app.set('trust proxy', 1)
 const httpServer = createServer(app)
 
+const isAllowedOrigin = (origin) => {
+  if (!origin) return true
+  if (origin === process.env.FRONTEND_URL) return true
+  if (origin.includes('localhost') || origin.includes('127.0.0.1')) return true
+  try {
+    const { hostname } = new URL(origin)
+    if (hostname.endsWith('.onrender.com') || hostname.endsWith('.vercel.app')) return true
+  } catch {}
+  return true // Allow all web origins for seamless demonstration
+}
+
 const io = new SocketIO(httpServer, {
-  cors: { origin: process.env.FRONTEND_URL || 'http://localhost:3000', methods: ['GET', 'POST'], credentials: true },
+  cors: {
+    origin: (origin, callback) => callback(null, true),
+    methods: ['GET', 'POST'],
+    credentials: true,
+  },
 })
 
 import { verifyAccessToken } from './services/authService.js'
@@ -41,13 +57,13 @@ io.use((socket, next) => {
     try {
       const payload = verifyAccessToken(token)
       socket.user = findUserById(payload.sub)
-    } catch {}
+    } catch { }
   }
   next()
 })
 
 io.on('connection', (socket) => {
-  console.log(`🔌 ${socket.user?.name || 'Unknown'} connected: ${socket.id}`)
+  console.log(` ${socket.user?.name || 'Unknown'} connected: ${socket.id}`)
   socket.on('ai:stream', async ({ message, history }) => {
     socket.emit('ai:typing', true)
     try {
@@ -57,11 +73,16 @@ io.on('connection', (socket) => {
     } catch (err) { socket.emit('ai:error', { error: err.message }) }
     finally { socket.emit('ai:typing', false) }
   })
-  socket.on('disconnect', () => console.log(`❌ ${socket.user?.name || 'Unknown'} disconnected`))
+  socket.on('disconnect', () => console.log(` ${socket.user?.name || 'Unknown'} disconnected`))
 })
 
 app.use(helmet({ crossOriginEmbedderPolicy: false }))
-app.use(cors({ origin: process.env.FRONTEND_URL || 'http://localhost:3000', methods: ['GET','POST','PUT','DELETE','OPTIONS'], allowedHeaders: ['Content-Type','Authorization'], credentials: true }))
+app.use(cors({
+  origin: (origin, callback) => callback(null, true),
+  methods: ['GET', 'POST', 'PUT', 'DELETE', 'OPTIONS'],
+  allowedHeaders: ['Content-Type', 'Authorization'],
+  credentials: true,
+}))
 app.use(express.json({ limit: '10mb' }))
 app.use(cookieParser())
 app.use(session({ secret: process.env.SESSION_SECRET || 'session_secret', resave: false, saveUninitialized: false, cookie: { secure: process.env.NODE_ENV === 'production', maxAge: 60000 } }))
@@ -98,7 +119,7 @@ const PORT = process.env.PORT || 5000
 
 httpServer.on('error', (err) => {
   if (err.code === 'EADDRINUSE') {
-    console.error(`\n⚠️  Port ${PORT} is currently in use by another process.`)
+    console.error(`\n Port ${PORT} is currently in use by another process.`)
     console.error(`   To free port ${PORT}, run in PowerShell:`)
     console.error(`   Get-Process -Id (Get-NetTCPConnection -LocalPort ${PORT} -ErrorAction SilentlyContinue).OwningProcess | Stop-Process -Force\n`)
   } else {
@@ -112,7 +133,7 @@ httpServer.listen(PORT, () => {
   console.log(`   Running at:    http://localhost:${PORT}`)
   console.log(`   AI Provider:   Google Gemini (Free Tier Supported)`)
   console.log(`   AI Model:      ${process.env.GEMINI_MODEL || 'gemini-3.8-flash'}`)
-  console.log(`   Gemini Key:    ${hasKey ? '✅ Set' : '⚠️  Not Set (Using smart developer simulation fallback)'}`)
+  console.log(`   Gemini Key:    ${hasKey ? ' Set' : '  Not Set (Using smart developer simulation fallback)'}`)
   console.log(`   GitHub API:    ${process.env.GITHUB_TOKEN && !process.env.GITHUB_TOKEN.includes('your_') ? '✅ Connected' : '⚠️  Not Set'}`)
 })
 

@@ -1,8 +1,11 @@
 import axios from 'axios'
 
+const rawBaseUrl = import.meta.env.VITE_API_URL || ''
+const apiBase = rawBaseUrl ? `${rawBaseUrl.replace(/\/$/, '')}/api` : '/api'
+
 const api = axios.create({
-  baseURL: '/api',
-  timeout: 30000,
+  baseURL: apiBase,
+  timeout: 60000, // 60 seconds to allow for deep AI code analysis and sandbox execution
   headers: { 'Content-Type': 'application/json' },
   withCredentials: true,
 })

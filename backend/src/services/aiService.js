@@ -21,6 +21,18 @@ if (apiKey) {
   }
 }
 
+/**
+ * Timeout wrapper for external AI requests to prevent hanging and request timeouts
+ */
+export function callWithTimeout(promise, ms = 8000) {
+  return Promise.race([
+    promise,
+    new Promise((_, reject) =>
+      setTimeout(() => reject(new Error(`AI generation timed out after ${ms}ms`)), ms)
+    ),
+  ])
+}
+
 // Available free tier Gemini models
 export const FREE_GEMINI_MODELS = {
   DEFAULT: 'gemini-3.8-flash',
@@ -604,17 +616,27 @@ export async function chatWithAI(message, history = [], requestedModel, user = '
     const resolvedTemp = !isNaN(parsedTemp) ? Math.min(Math.max(parsedTemp, 0.0), 1.0) : 0.2
 
     // Stage 5: Generate Response via Gemini
-    const response = await ai.models.generateContent({
-      model: targetModel,
-      contents,
-      config: {
-        systemInstruction: SYSTEM_PROMPT,
-        temperature: resolvedTemp,
-        maxOutputTokens: 2048,
-      },
-    })
+    let responseText = ''
+    try {
+      const response = await callWithTimeout(
+        ai.models.generateContent({
+          model: targetModel,
+          contents,
+          config: {
+            systemInstruction: SYSTEM_PROMPT,
+            temperature: resolvedTemp,
+            maxOutputTokens: 2048,
+          },
+        }),
+        8000
+      )
+      responseText = response.text
+    } catch (aiErr) {
+      console.warn('[Gemini Live API Timeout or Error, falling back to local engine]:', aiErr.message)
+      return generateLocalResponse(message, context, mcpResult, mcpToolUsed)
+    }
 
-    const parsed = parseGeminiOutput(response.text)
+    const parsed = parseGeminiOutput(responseText)
     if (mcpToolUsed) parsed.mcpToolUsed = mcpToolUsed
 
     // Persist Session to MongoDB if connected
@@ -1378,20 +1400,23 @@ public class AppService {
         instruction = `Explain this ${activeLang} code in detail, covering architecture, flow, edge cases, and time/space complexity.`
       }
 
-      const response = await ai.models.generateContent({
-        model: targetModel,
-        contents: [
-          {
-            role: 'user',
-            parts: [{ text: `${instruction}\n\nSource Code:\n\`\`\`${activeLang}\n${activeCode}\n\`\`\`` }],
+      const response = await callWithTimeout(
+        ai.models.generateContent({
+          model: targetModel,
+          contents: [
+            {
+              role: 'user',
+              parts: [{ text: `${instruction}\n\nSource Code:\n\`\`\`${activeLang}\n${activeCode}\n\`\`\`` }],
+            },
+          ],
+          config: {
+            systemInstruction: 'You are an autonomous AI coding assistant embedded in an IDE. Always provide complete, production-ready code with explanations.',
+            temperature: resolvedTemp,
+            maxOutputTokens: 2048,
           },
-        ],
-        config: {
-          systemInstruction: 'You are an autonomous AI coding assistant embedded in an IDE. Always provide complete, production-ready code with explanations.',
-          temperature: resolvedTemp,
-          maxOutputTokens: 2048,
-        },
-      })
+        }),
+        7000
+      )
 
       const parsed = parseGeminiOutput(response.text)
       return {
@@ -1458,15 +1483,18 @@ Return in JSON format:
 [
   { "title": "Task title", "description": "Short description", "priority": "high"|"medium"|"low" }
 ]`
-      const response = await ai.models.generateContent({
-        model: targetModel,
-        contents: [{ role: 'user', parts: [{ text: prompt }] }],
-        config: {
-          systemInstruction: 'You are an autonomous engineering lead planning sprint tasks.',
-          temperature: 0.3,
-          maxOutputTokens: 1024,
-        },
-      })
+      const response = await callWithTimeout(
+        ai.models.generateContent({
+          model: targetModel,
+          contents: [{ role: 'user', parts: [{ text: prompt }] }],
+          config: {
+            systemInstruction: 'You are an autonomous engineering lead planning sprint tasks.',
+            temperature: 0.3,
+            maxOutputTokens: 1024,
+          },
+        }),
+        7000
+      )
       const text = response.text || ''
       const match = text.match(/\[[\s\S]*\]/)
       if (match) {
@@ -2114,10 +2142,13 @@ export async function callGeminiDirect(prompt, requestedModel = 'gemini-3.8-flas
     return null
   }
   try {
-    const response = await ai.models.generateContent({
-      model: targetModel,
-      contents: [{ role: 'user', parts: [{ text: prompt }] }],
-    })
+    const response = await callWithTimeout(
+      ai.models.generateContent({
+        model: targetModel,
+        contents: [{ role: 'user', parts: [{ text: prompt }] }],
+      }),
+      6000
+    )
     return response.text?.() || response.candidates?.[0]?.content?.parts?.[0]?.text || ''
   } catch (e) {
     console.warn('[Gemini Direct Call Error]', e.message)

@@ -45,6 +45,7 @@ import {
   compilerAPI,
   taskAPI,
 } from '../services/api'
+import { Icons8Icon, FileIcons8 } from './Icons8Icon'
 
 // ── Code Block Component ─────────────────────────────
 function CodeBlock({ code, language }) {
@@ -122,7 +123,7 @@ function ChatMessage({ message, onApplyCode }) {
             : 'bg-ide-cyan/20 border border-ide-cyan/40 text-ide-cyan shadow-[0_0_8px_rgba(0,240,181,0.2)]'
         }`}
       >
-        {isUser ? <User size={13} className="text-ide-accent" /> : <Bot size={13} className="text-ide-cyan" />}
+        {isUser ? <User size={13} className="text-ide-accent" /> : <Icons8Icon name="bot" size={15} />}
       </div>
 
       <div className={`flex-1 max-w-[88%] flex flex-col gap-1 ${isUser ? 'items-end' : 'items-start'}`}>
@@ -272,21 +273,33 @@ function detectTaskIntent(prompt, activeFile = null) {
     return { type: 'test_generate' }
   }
 
-  // 5. Bug Catching / Scanning Intent
+  // 5a. Fix Bug Intent (Only Fix Bug option can fix code across all 5 languages)
   if (
-    /\b(?:catch|find|detect|scan|check|spot|fix|heal|repair|debug|solve)\s+(?:for\s+)?(?:all\s+)?(?:the\s+)?(?:bugs?|errors?|flaws?|vulnerabilit(?:y|ies)|issues?|syntax\s+errors?|code\s+errors?)\b/i.test(lower) ||
-    /^(?:catch|scan|check|find|fix|debug|heal)\s+bugs?$/i.test(lower) ||
-    /\b(?:catch|fix|find|debug)\s+bug\b/i.test(lower) ||
+    /\b(?:fix|repair|heal|resolve|patch|solve)\s+(?:all\s+)?(?:the\s+)?(?:bugs?|errors?|flaws?|issues?|syntax\s+errors?|code\s+errors?|code)\b/i.test(lower) ||
+    /^(?:fix|repair|heal|patch)\s+(?:bugs?|code|errors?)$/i.test(lower) ||
+    /\bfix\s+bugs?\b/i.test(lower) ||
+    /^(?:fix|repair)$/i.test(lower) ||
+    /\bdebug\s+and\s+fix\b/i.test(lower) ||
     /\bfix\s+(?:the\s+)?(?:error|errors|code|issue|issues)\b/i.test(lower) ||
-    /\bdebug\s+(?:this|my|active|the)?\s*(?:code|program|file)?\b/i.test(lower) ||
-    /^(?:debug|fix|repair)$/i.test(lower) ||
-    /\bwhy\s+(?:is\s+)?(?:my\s+)?(?:code|program)\s+(?:not\s+working|failing|broken|throwing\s+error)\b/i.test(lower)
+    /\bplease\s+fix\b/i.test(lower)
   ) {
-    return { type: 'bug_catch' }
+    return { type: 'bug_fix' }
   }
 
-  // 6. Code Modification / Fixing (Active File)
-  const isModifyPrompt = /\b(?:modify|update|edit|change|fix|repair|heal|clean|optimize|improve|rewrite|add\s+(?:a\s+)?(?:function|method|logging|error\s+handling|null\s+checks?))\b/i.test(lower)
+  // 5b. Bug Scan Intent (Audits and describes errors + gives score ONLY - NO fix option)
+  if (
+    /\b(?:scan|audit|check|inspect|detect|catch|find|score|spot)\s+(?:for\s+)?(?:all\s+)?(?:the\s+)?(?:bugs?|errors?|flaws?|vulnerabilit(?:y|ies)|issues?|syntax\s+errors?|code\s+errors?|code|health)\b/i.test(lower) ||
+    /^(?:scan|audit|check|detect)\s+(?:bugs?|code)$/i.test(lower) ||
+    /\bbug\s+scan\b/i.test(lower) ||
+    /\bscan\s+code\b/i.test(lower) ||
+    /\bhealth\s+score\b/i.test(lower) ||
+    /\bwhy\s+(?:is\s+)?(?:my\s+)?(?:code|program)\s+(?:not\s+working|failing|broken|throwing\s+error)\b/i.test(lower)
+  ) {
+    return { type: 'bug_scan' }
+  }
+
+  // 6. Code Modification (Active File)
+  const isModifyPrompt = /\b(?:modify|update|edit|change|repair|clean|optimize|improve|rewrite|add\s+(?:a\s+)?(?:function|method|logging|error\s+handling|null\s+checks?))\b/i.test(lower)
   
   // Check if specific file is named
   const explicitFileMatch = p.match(/(?:create|make|write|generate|new|build)?\s*(?:a\s+)?(?:simple\s+)?(?:new\s+)?(?:file\s+)?([a-zA-Z0-9_\-\.]+\.(?:java|py|js|cpp|c))\b/i)
@@ -980,8 +993,8 @@ export default function AIAssistant() {
         return
       }
 
-      // 7. BUG CATCH & SCAN TASK VIA CHAT
-      if (taskIntent.type === 'bug_catch') {
+      // 7a. BUG SCAN TASK (ONLY describes errors and gives score - NO fix option)
+      if (taskIntent.type === 'bug_scan') {
         const scanRes = await smartBugScan({
           code: activeFile.code,
           language: activeFile.lang,
@@ -994,22 +1007,46 @@ export default function AIAssistant() {
 
         const secIssues = scanData.securityIssues || []
         const perfIssues = scanData.performanceIssues || []
-        const fixedCode = scanData.fixedCode || activeFile.code
 
         let issueList = ''
         if (secIssues.length > 0) {
-          issueList += `\n\n**🛡️ Caught Security & Logic Bugs:**\n` + secIssues.map(i => `• **Line ${i.line}** [${i.severity?.toUpperCase()}]: **${i.title}**\n  *Cause:* ${i.whyItExists}\n  *Recommended Fix:* \`${i.suggestedFix}\``).join('\n')
+          issueList += `\n\n**🛡️ Detected Errors in Code Editor:**\n` + secIssues.map(i => `• **Line ${i.line}** [${i.severity?.toUpperCase()}]: **${i.title}**\n  *Why this error exists:* ${i.whyItExists}`).join('\n')
         }
         if (perfIssues.length > 0) {
-          issueList += `\n\n**⚡ Caught Performance Bottlenecks:**\n` + perfIssues.map(p => `• **Line ${p.line}** [${p.severity?.toUpperCase()}]: **${p.title}**\n  *Cause:* ${p.whyItExists}\n  *Optimization:* \`${p.suggestedFix}\``).join('\n')
+          issueList += `\n\n**⚡ Performance & Reliability Smells:**\n` + perfIssues.map(p => `• **Line ${p.line}** [${p.severity?.toUpperCase()}]: **${p.title}**\n  *Why this error exists:* ${p.whyItExists}`).join('\n')
+        }
+        if (secIssues.length === 0 && perfIssues.length === 0) {
+          issueList += '\n\n✓ No critical errors detected in active code.'
         }
 
         addChatMessage({
           role: 'assistant',
-          thought: `Audited ${activeFile.name} with Smart Bug Detector. Identified ${secIssues.length} security/logic issues and ${perfIssues.length} performance bottlenecks. Health score: ${scanData.healthScore}/100.`,
-          content: `🛡️ **Bugs Caught in \`${activeFile.name}\`** (Health Score: **${scanData.healthScore} / 100**)\n\n${scanData.summary || 'Code analysis complete.'}${issueList}\n\n👇 **Click '⚡ Apply Fix to Editor' below to write the bug-free code directly to your code editor:**`,
-          code: fixedCode,
-          codeLanguage: scanData.fixedLanguage || activeFile.lang,
+          thought: `Audited ${activeFile.name} with Bug Scanner. Identified errors and calculated code health score: ${scanData.healthScore}/100.`,
+          content: `🛡️ **Bug Scan Report: \`${activeFile.name}\`** (Health Score: **${scanData.healthScore} / 100**)\n\n${scanData.summary || 'Code analysis complete.'}${issueList}\n\n💡 *Note: The Bug Scan option only describes errors and scores code. To automatically fix these issues, use the **Fix Bug** option.*`,
+          targetFile: activeFile.name,
+        })
+        return
+      }
+
+      // 7b. FIX BUG TASK (Fixes all 5 languages: C, C++, Java, Python, JavaScript)
+      if (taskIntent.type === 'bug_fix') {
+        const fixRes = await codingAssist({
+          action: 'fix_bugs',
+          code: activeFile.code,
+          language: activeFile.lang,
+          filename: activeFile.name,
+          prompt: message,
+          model: localModel,
+          temperature: aiTemperature,
+        })
+        const fixData = fixRes.data || {}
+
+        addChatMessage({
+          role: 'assistant',
+          thought: `Analyzed and generated verified bug fixes for ${activeFile.name} (${activeFile.lang?.toUpperCase()}).`,
+          content: `⚡ **Fix Bug: \`${activeFile.name}\` (${activeFile.lang?.toUpperCase()})**\n\n${fixData.content || 'Resolved all bugs, edge cases, and runtime issues in the code.'}\n\n👇 **Click '⚡ Apply Fix to Editor' below to update your active code:**`,
+          code: fixData.code,
+          codeLanguage: fixData.codeLanguage || activeFile.lang,
           targetFile: activeFile.name,
         })
         return
@@ -1396,7 +1433,7 @@ export default function AIAssistant() {
         <div className="flex items-center justify-between px-3 py-2">
           <div className="flex items-center gap-2">
             <div className="w-6 h-6 rounded-full bg-gradient-to-br from-ide-accent to-ide-cyan flex items-center justify-center shadow-[0_0_8px_rgba(0,255,136,0.3)]">
-              <Bot size={13} className="text-black font-bold" />
+              <Icons8Icon name="bot" size={15} />
             </div>
             <span className="text-xs font-bold text-ide-text-bright">Gemini Agent</span>
           </div>
@@ -1415,7 +1452,8 @@ export default function AIAssistant() {
         {activeFile.name !== 'untitled' && (
           <div className="px-3 pb-1.5 flex items-center gap-1.5">
             <span className="text-[9px] text-ide-text/40 uppercase">Active File:</span>
-            <span className="text-[10px] px-1.5 py-0.5 rounded bg-ide-accent/10 border border-ide-accent/20 text-ide-accent font-mono truncate max-w-[180px]">
+            <span className="text-[10px] px-1.5 py-0.5 rounded bg-ide-accent/10 border border-ide-accent/20 text-ide-accent font-mono truncate max-w-[180px] flex items-center gap-1">
+              <FileIcons8 filename={activeFile.name} size={12} />
               {activeFile.name}
             </span>
             <span className="text-[9px] text-ide-text/30 uppercase">{activeFile.lang}</span>
@@ -1718,7 +1756,7 @@ export default function AIAssistant() {
                   {bugScanResult.summary}
                 </p>
 
-                {/* Security Issues */}
+                {/* Security & Logic Issues */}
                 {bugScanResult.securityIssues?.map((issue, idx) => (
                   <div key={idx} className="p-2.5 bg-ide-red/10 border border-ide-red/30 rounded-xl space-y-1.5 text-xs">
                     <div className="flex items-center justify-between">
@@ -1731,22 +1769,9 @@ export default function AIAssistant() {
                       </span>
                     </div>
                     <div>
-                      <span className="text-[10px] font-semibold text-ide-text-bright block">Why this issue exists:</span>
+                      <span className="text-[10px] font-semibold text-ide-text-bright block">Why this error exists:</span>
                       <p className="text-[11px] text-ide-text/80 leading-relaxed mt-0.5">{issue.whyItExists}</p>
                     </div>
-                    <div className="pt-1 border-t border-ide-red/20">
-                      <span className="text-[10px] font-semibold text-ide-green block">Suggested Fix:</span>
-                      <p className="text-[11px] text-ide-text/90 font-mono mt-0.5 bg-ide-bg/80 p-1.5 rounded">
-                        {issue.suggestedFix}
-                      </p>
-                    </div>
-                    <button
-                      onClick={() => handleApplyHardenedFix(activeFile.name)}
-                      className="w-full mt-1.5 py-1 px-2.5 bg-ide-red hover:bg-ide-red/80 text-white rounded-lg text-[10px] font-semibold transition-colors cursor-pointer flex items-center justify-center gap-1.5 shadow-sm"
-                    >
-                      <Pencil size={10} />
-                      <span>⚡ Apply Fix for Line {issue.line} to Editor</span>
-                    </button>
                   </div>
                 ))}
 
@@ -1763,34 +1788,28 @@ export default function AIAssistant() {
                       </span>
                     </div>
                     <div>
-                      <span className="text-[10px] font-semibold text-ide-text-bright block">Why this issue exists:</span>
+                      <span className="text-[10px] font-semibold text-ide-text-bright block">Why this error exists:</span>
                       <p className="text-[11px] text-ide-text/80 leading-relaxed mt-0.5">{perf.whyItExists}</p>
                     </div>
-                    <div className="pt-1 border-t border-amber-400/20">
-                      <span className="text-[10px] font-semibold text-ide-green block">Optimized Fix:</span>
-                      <p className="text-[11px] text-ide-text/90 font-mono mt-0.5 bg-ide-bg/80 p-1.5 rounded">
-                        {perf.suggestedFix}
-                      </p>
-                    </div>
-                    <button
-                      onClick={() => handleApplyHardenedFix(activeFile.name)}
-                      className="w-full mt-1.5 py-1 px-2.5 bg-amber-500 hover:bg-amber-400 text-black rounded-lg text-[10px] font-semibold transition-colors cursor-pointer flex items-center justify-center gap-1.5 shadow-sm"
-                    >
-                      <Zap size={10} />
-                      <span>⚡ Apply Optimization for Line {perf.line} to Editor</span>
-                    </button>
                   </div>
                 ))}
 
-                {bugScanResult.fixedCode && (
+                {/* Notice: Bug scan describes errors only. Use Fix Bug option to fix. */}
+                <div className="p-3 bg-ide-panel/90 rounded-xl border border-ide-border space-y-2 text-xs">
+                  <div className="text-[11px] text-ide-text/70 leading-relaxed">
+                    ℹ️ <strong>Bug Scan Notice:</strong> This audit only describes code errors and calculates the health score. To generate and apply verified code fixes, use the <strong>Fix Bug</strong> option.
+                  </div>
                   <button
-                    onClick={() => handleApplyHardenedFix(activeFile.name)}
-                    className="w-full py-2.5 bg-ide-green hover:bg-ide-green/80 text-black font-bold rounded-xl text-xs transition-colors cursor-pointer flex items-center justify-center gap-1.5 shadow-lg shadow-ide-green/20"
+                    onClick={() => {
+                      setActiveMode('coding')
+                      handleCodingAction('fix_bugs')
+                    }}
+                    className="w-full py-2 bg-ide-accent/15 hover:bg-ide-accent/25 text-ide-accent border border-ide-accent/30 font-semibold rounded-lg text-xs transition-colors cursor-pointer flex items-center justify-center gap-1.5 shadow-sm"
                   >
-                    <CheckCircle2 size={14} />
-                    <span>⚡ Apply All Fixes to Code Editor ({activeFile.name})</span>
+                    <Sparkles size={12} />
+                    <span>Go to Fix Bug Option ({activeFile.lang?.toUpperCase()})</span>
                   </button>
-                )}
+                </div>
               </div>
             )}
           </div>

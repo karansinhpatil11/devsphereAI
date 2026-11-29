@@ -21,6 +21,7 @@ import {
 } from 'lucide-react'
 import { compilerAPI } from '../services/api'
 import useStore from '../store/useStore'
+import { Icons8Icon } from './Icons8Icon'
 
 const LANGUAGES = [
   {
@@ -340,6 +341,17 @@ export default function CompilerView() {
 
   const textareaRef = useRef(null)
 
+  // Listen for AI code updates applied to editor
+  useEffect(() => {
+    const handleCodeUpdate = (e) => {
+      if (e.detail?.code) {
+        setCode(e.detail.code)
+      }
+    }
+    window.addEventListener('ide-code-updated', handleCodeUpdate)
+    return () => window.removeEventListener('ide-code-updated', handleCodeUpdate)
+  }, [])
+
   // Switch language
   const handleSelectLanguage = (lang) => {
     setSelectedLang(lang)
@@ -438,7 +450,7 @@ export default function CompilerView() {
   const handleFixWithAI = () => {
     if (!outputResult) return
     const errorMsg = outputResult.stderr || outputResult.stdout || 'Unknown error'
-    const prompt = `Please fix this ${selectedLang.name} code compiler/runtime error:
+    const prompt = `Fix bugs and errors in this ${selectedLang.name} code:
 
 Error message:
 \`\`\`
@@ -449,7 +461,7 @@ Source code:
 \`\`\`${selectedLang.ext}
 ${code}
 \`\`\`
-Explain the root cause and provide the corrected code.`
+Please fix all errors and provide the working ${selectedLang.name} code.`
 
     addChatMessage({
       role: 'user',
@@ -479,13 +491,13 @@ Explain the root cause and provide the corrected code.`
                   key={lang.id}
                   onClick={() => handleSelectLanguage(lang)}
                   title={`${lang.name} (${lang.version})`}
-                  className={`px-2 py-1 rounded text-[10px] font-semibold transition-all cursor-pointer whitespace-nowrap flex items-center gap-1 ${
+                  className={`px-2 py-1 rounded text-[10px] font-semibold transition-all cursor-pointer whitespace-nowrap flex items-center gap-1.5 ${
                     active
                       ? `${lang.color} shadow-sm border`
                       : 'text-ide-text/60 hover:text-ide-text hover:bg-ide-panel/80'
                   }`}
                 >
-                  <span>{lang.icon}</span>
+                  <Icons8Icon name={lang.id} size={13} />
                   <span className="hidden sm:inline">{lang.name}</span>
                 </button>
               )
@@ -558,7 +570,7 @@ Explain the root cause and provide the corrected code.`
               </>
             ) : (
               <>
-                <Play size={13} fill="currentColor" />
+                <Icons8Icon name="play" size={13} />
                 <span>Run Code</span>
                 <span className="text-[10px] opacity-75 font-normal ml-0.5 hidden md:inline">
                   (Ctrl+↵)

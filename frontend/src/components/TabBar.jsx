@@ -7,33 +7,14 @@ import {
   Plus,
   Sparkles,
 } from 'lucide-react'
+import { Icons8Icon, FileIcons8 } from './Icons8Icon'
 
 function TabIcon({ tab }) {
   if (tab.id === 'welcome') return <span className="text-[11px]">✨</span>
-  if (tab.id === 'terminal') return <TerminalIcon size={12} className="text-ide-green" />
+  if (tab.id === 'terminal') return <Icons8Icon name="terminal" size={13} />
   // compiler now opens in bottom panel, not as a tab
 
-  const ext = (tab.name || tab.id).split('.').pop()?.toLowerCase()
-  const iconMap = {
-    py: <span className="text-[10px] font-bold text-sky-400 select-none">PY</span>,
-    js: <span className="text-[10px] font-bold text-yellow-400 select-none">JS</span>,
-    jsx: <span className="text-[10px] font-bold text-yellow-400 select-none">JSX</span>,
-    ts: <span className="text-[10px] font-bold text-blue-400 select-none">TS</span>,
-    tsx: <span className="text-[10px] font-bold text-blue-400 select-none">TSX</span>,
-    java: <span className="text-[11px] font-bold text-amber-500 select-none leading-none">☕</span>,
-    cpp: <span className="text-[10px] font-bold text-cyan-400 select-none">C++</span>,
-    c: <span className="text-[10px] font-bold text-slate-300 select-none">C</span>,
-    go: <span className="text-[10px] font-bold text-teal-400 select-none">GO</span>,
-    rs: <span className="text-[10px] font-bold text-rose-400 select-none">RS</span>,
-    html: <span className="text-[10px] font-bold text-orange-400 select-none">HTML</span>,
-    css: <span className="text-[10px] font-bold text-blue-300 select-none">CSS</span>,
-    json: <span className="text-[10px] text-yellow-300 font-mono select-none">{'{}'}</span>,
-    yml: <span className="text-[10px] text-purple-400 select-none">⚙</span>,
-    yaml: <span className="text-[10px] text-purple-400 select-none">⚙</span>,
-    xml: <span className="text-[10px] text-red-400 select-none">XML</span>,
-    sql: <span className="text-[10px] text-indigo-400 select-none">SQL</span>,
-  }
-  return iconMap[ext] || <FileCode size={12} className="text-ide-text" />
+  return <FileIcons8 filename={tab.name || tab.id} size={14} className="shrink-0" />
 }
 
 export default function TabBar() {
@@ -167,7 +148,10 @@ export default function TabBar() {
                     onClick={() => handleQuickLanguage(item.ext)}
                     className="flex items-center justify-between px-2 py-1.5 hover:bg-ide-accent/15 cursor-pointer text-ide-text hover:text-ide-text-bright rounded transition-colors text-xs"
                   >
-                    <span>{item.label}</span>
+                    <div className="flex items-center gap-2">
+                      <Icons8Icon name={item.ext} size={13} />
+                      <span>{item.label}</span>
+                    </div>
                     <span className="text-[10px] font-mono text-ide-text/40">.{item.ext}</span>
                   </div>
                 ))}

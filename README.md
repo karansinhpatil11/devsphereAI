@@ -126,6 +126,6 @@ npm run dev
 |-------|-----------|
 | Frontend | React 18, Vite, Tailwind CSS |
 | Backend | Node.js, Express |
-| AI | OpenAI GPT-4o |
+| AI | Gemini 3.8 Flash |
 | GitHub | GitHub REST API v3 |
 | Icons | Lucide React |

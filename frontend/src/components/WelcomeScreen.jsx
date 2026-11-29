@@ -13,6 +13,7 @@ import {
   Command,
 } from 'lucide-react'
 import useStore from '../store/useStore'
+import { Icons8Icon, FileIcons8 } from './Icons8Icon'
 
 const VSCODE_LANGUAGES = [
   { id: 'c', name: 'C', ext: 'c', file: 'main.c', icon: 'C', color: 'text-slate-300' },
@@ -163,7 +164,7 @@ export default function WelcomeScreen() {
                   className="px-3 py-2 flex items-center justify-between hover:bg-ide-accent/15 hover:text-ide-text-bright cursor-pointer transition-colors"
                 >
                   <div className="flex items-center gap-2.5">
-                    <span className={`w-5 font-mono text-[10px] font-bold ${lang.color}`}>{lang.icon}</span>
+                    <Icons8Icon name={lang.id} size={15} />
                     <span className="font-medium text-xs">{lang.name}</span>
                   </div>
                   <span className="text-[10px] font-mono text-ide-text/40">.{lang.ext} ({lang.file})</span>
@@ -234,7 +235,7 @@ export default function WelcomeScreen() {
                     className="flex items-center justify-between py-1.5 px-2 rounded-lg hover:bg-ide-panel/80 cursor-pointer transition-colors group"
                   >
                     <div className="flex items-center gap-2 truncate">
-                      <FileCode size={14} className="text-ide-accent shrink-0" />
+                      <FileIcons8 filename={file.name} size={15} className="shrink-0" />
                       <span className="text-xs text-ide-text group-hover:text-ide-text-bright truncate font-medium">
                         {file.name}
                       </span>
@@ -280,9 +281,7 @@ export default function WelcomeScreen() {
                     className="flex items-center justify-between px-3 py-2 hover:bg-ide-accent/15 cursor-pointer transition-colors group"
                   >
                     <div className="flex items-center gap-2.5">
-                      <span className={`w-5 font-mono text-[11px] font-bold ${lang.color}`}>
-                        {lang.icon}
-                      </span>
+                      <Icons8Icon name={lang.id} size={16} />
                       <span className="text-xs text-ide-text group-hover:text-ide-text-bright font-medium">
                         {lang.name}
                       </span>

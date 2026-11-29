@@ -16,6 +16,7 @@ import useStore from '../store/useStore'
 import { githubAPI, compilerAPI, smartBugScan } from '../services/api'
 import { fileCache, getOrCreateFile, detectLanguage, INITIAL_FILES } from '../store/fileStorage'
 import { highlightMatrixCode } from '../utils/matrixHighlighter'
+import { Icons8Icon, FileIcons8 } from './Icons8Icon'
 
 export const REPO_FILES = INITIAL_FILES
 export { fileCache }
@@ -194,8 +195,9 @@ export default function CodeEditor({ tabId }) {
     }
 
     try {
+      const resolvedLang = currentFile.lang || detectLanguage(currentFile.name) || 'c'
       const res = await compilerAPI.execute({
-        language: currentFile.lang || 'java',
+        language: resolvedLang,
         code,
       })
       if (window.__ideSetCompilerOutput) {
@@ -217,7 +219,7 @@ export default function CodeEditor({ tabId }) {
     }
   }
 
-  // Smart Bug Scan & Healing
+  // Smart Bug Scan (Audits errors and calculates score only - NO fix option)
   const handleScanCode = async () => {
     setIsScanning(true)
     try {
@@ -228,12 +230,15 @@ export default function CodeEditor({ tabId }) {
       })
       const data = res.data || {}
       setScanResult(data)
+
+      const secCount = data.securityIssues?.length || 0
+      const perfCount = data.performanceIssues?.length || 0
+      const issuesDesc = data.securityIssues?.map(i => `• Line ${i.line}: ${i.title} (${i.whyItExists})`).join('\n') || ''
+
       addChatMessage({
         role: 'assistant',
         thought: `Static analysis audit completed for ${currentFile.name}. Health score: ${data.healthScore}/100.`,
-        content: `🛡️ **Code Scan Completed for \`${currentFile.name}\`**\n\n• **Health Score**: **${data.healthScore} / 100**\n• **Summary**: ${data.summary || 'Code audit complete.'}\n• **Security / Logic Bugs**: ${data.securityIssues?.length || 0}\n• **Performance Bottlenecks**: ${data.performanceIssues?.length || 0}\n\n${data.fixedCode ? '👇 Click below to apply the AI-fixed code directly to the editor:' : ''}`,
-        code: data.fixedCode || null,
-        codeLanguage: data.fixedLanguage || currentFile.lang,
+        content: `🛡️ **Code Scan Completed for \`${currentFile.name}\`**\n\n• **Health Score**: **${data.healthScore} / 100**\n• **Summary**: ${data.summary || 'Code audit complete.'}\n• **Errors / Logic Issues**: ${secCount}\n• **Performance Smells**: ${perfCount}${issuesDesc ? '\n\n**Details:**\n' + issuesDesc : ''}\n\n💡 *Bug scan describes detected issues and provides health score only. To fix the code in your editor, use the **Fix Bug** option.*`,
         targetFile: currentFile.name,
       })
     } catch (err) {
@@ -290,7 +295,7 @@ export default function CodeEditor({ tabId }) {
       {/* Editor toolbar */}
       <div className="flex items-center justify-between px-4 py-1.5 bg-ide-sidebar border-b border-ide-border shrink-0 text-ide-text">
         <div className="flex items-center gap-2.5 min-w-0">
-          <FileCode size={13} className="text-ide-accent shrink-0" />
+          <FileIcons8 filename={currentFile.name} size={15} className="shrink-0" />
           <span className="text-ide-text-bright font-semibold truncate">{currentFile.name}</span>
           <span className="text-[10px] text-ide-text/40 hidden sm:inline">
             ({currentFile.path})
@@ -340,7 +345,7 @@ export default function CodeEditor({ tabId }) {
               </>
             ) : (
               <>
-                <Play size={11} fill="currentColor" />
+                <Icons8Icon name="play" size={12} />
                 <span>Run Code</span>
                 <span className="text-[9px] opacity-60 font-normal hidden md:inline">(Ctrl+↵)</span>
               </>
