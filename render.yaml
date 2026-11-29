@@ -1,19 +1,18 @@
 services:
-  # ── Backend Express API + AI & Compiler Service ──
+  # ── Unified DevSphere Full-Stack Service (React UI + Node API + Gemini AI) ──
   - type: web
-    name: devsphere-backend
+    name: devsphere-ai-studio
     runtime: node
     plan: free
-    region: oregon
-    rootDir: backend
-    buildCommand: npm install
+    region: singapore
+    buildCommand: npm run build
     startCommand: npm start
     healthCheckPath: /api/health
     envVars:
       - key: NODE_ENV
         value: production
       - key: PORT
-        value: 5000
+        value: 10000
       - key: GEMINI_MODEL
         value: gemini-3.8-flash
       - key: MONGODB_URI
@@ -28,15 +27,3 @@ services:
         generateValue: true
       - key: SESSION_SECRET
         generateValue: true
-
-  # ── Frontend React Vite Studio ──
-  - type: web
-    name: devsphere-frontend
-    runtime: static
-    rootDir: frontend
-    buildCommand: npm install && npm run build
-    staticPublishPath: ./dist
-    routes:
-      - type: rewrite
-        source: /*
-        destination: /index.html
