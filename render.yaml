@@ -7,12 +7,9 @@ services:
     region: singapore
     buildCommand: npm run build
     startCommand: npm start
-    healthCheckPath: /api/health
     envVars:
       - key: NODE_ENV
         value: production
-      - key: PORT
-        value: 10000
       - key: GEMINI_MODEL
         value: gemini-3.8-flash
       - key: MONGODB_URI
