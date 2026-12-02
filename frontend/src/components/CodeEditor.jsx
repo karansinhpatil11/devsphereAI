@@ -58,16 +58,19 @@ export default function CodeEditor({ tabId }) {
   const currentFile = fileCache[fileKey] || getOrCreateFile(fileKey)
 
   const [code, setCode] = useState(currentFile.content)
+  const [editorLang, setEditorLang] = useState(currentFile.lang || detectLanguage(currentFile.name) || 'c')
 
   // Sync editor content on tab switch
   useEffect(() => {
     const key = resolveFileKey(tabId)
     const file = fileCache[key] || getOrCreateFile(key)
+    const resolvedLang = file.lang || detectLanguage(file.name)
     setCode(file.content)
+    setEditorLang(resolvedLang)
     window.__ideActiveCode = {
       name: file.name,
       fileKey: key,
-      lang: file.lang || detectLanguage(file.name),
+      lang: resolvedLang,
       content: file.content,
     }
   }, [tabId, activeRepoName])
@@ -103,19 +106,33 @@ export default function CodeEditor({ tabId }) {
 
   // Direct editor update hook and custom event listener
   useEffect(() => {
-    window.__ideSetEditorCode = (newContent, targetFilename) => {
+    window.__ideSetEditorCode = (newContent, targetFilename, targetLang) => {
       if (typeof newContent !== 'string') return
       setCode(newContent)
       if (textareaRef.current) textareaRef.current.value = newContent
-      if (fileKey && fileCache[fileKey]) fileCache[fileKey].content = newContent
-      if (currentFile?.name && fileCache[currentFile.name]) fileCache[currentFile.name].content = newContent
-      if (targetFilename && fileCache[targetFilename]) fileCache[targetFilename].content = newContent
+      if (fileKey && fileCache[fileKey]) {
+        fileCache[fileKey].content = newContent
+        if (targetLang) fileCache[fileKey].lang = targetLang
+      }
+      if (currentFile?.name && fileCache[currentFile.name]) {
+        fileCache[currentFile.name].content = newContent
+        if (targetLang) fileCache[currentFile.name].lang = targetLang
+      }
+      if (targetFilename && fileCache[targetFilename]) {
+        fileCache[targetFilename].content = newContent
+        if (targetLang) fileCache[targetFilename].lang = targetLang
+      }
       const resolved = resolveFileKey(targetFilename || '')
-      if (resolved && fileCache[resolved]) fileCache[resolved].content = newContent
+      if (resolved && fileCache[resolved]) {
+        fileCache[resolved].content = newContent
+        if (targetLang) fileCache[resolved].lang = targetLang
+      }
+      const nextLang = targetLang || currentFile?.lang || detectLanguage(targetFilename || currentFile?.name || 'Main.java')
+      setEditorLang(nextLang)
       window.__ideActiveCode = {
         name: currentFile?.name || targetFilename || 'Main.java',
         fileKey: resolved || fileKey,
-        lang: currentFile?.lang || detectLanguage(targetFilename || currentFile?.name || 'Main.java'),
+        lang: nextLang,
         content: newContent,
       }
       setSaved(true)
@@ -125,17 +142,32 @@ export default function CodeEditor({ tabId }) {
     const handleCustomUpdate = (e) => {
       if (!e.detail || typeof e.detail.code !== 'string') return
       const target = e.detail.filename || ''
+      const targetLang = e.detail.lang
       setCode(e.detail.code)
       if (textareaRef.current) textareaRef.current.value = e.detail.code
-      if (fileKey && fileCache[fileKey]) fileCache[fileKey].content = e.detail.code
-      if (currentFile?.name && fileCache[currentFile.name]) fileCache[currentFile.name].content = e.detail.code
-      if (target && fileCache[target]) fileCache[target].content = e.detail.code
+      if (fileKey && fileCache[fileKey]) {
+        fileCache[fileKey].content = e.detail.code
+        if (targetLang) fileCache[fileKey].lang = targetLang
+      }
+      if (currentFile?.name && fileCache[currentFile.name]) {
+        fileCache[currentFile.name].content = e.detail.code
+        if (targetLang) fileCache[currentFile.name].lang = targetLang
+      }
+      if (target && fileCache[target]) {
+        fileCache[target].content = e.detail.code
+        if (targetLang) fileCache[target].lang = targetLang
+      }
       const resolved = resolveFileKey(target || '')
-      if (resolved && fileCache[resolved]) fileCache[resolved].content = e.detail.code
+      if (resolved && fileCache[resolved]) {
+        fileCache[resolved].content = e.detail.code
+        if (targetLang) fileCache[resolved].lang = targetLang
+      }
+      const nextLang = targetLang || currentFile?.lang || detectLanguage(currentFile?.name || target || 'Main.java')
+      setEditorLang(nextLang)
       window.__ideActiveCode = {
         name: currentFile?.name || target || 'Main.java',
         fileKey: resolved || fileKey,
-        lang: currentFile?.lang || detectLanguage(currentFile?.name || target || 'Main.java'),
+        lang: nextLang,
         content: e.detail.code,
       }
       setSaved(true)
@@ -301,12 +333,13 @@ export default function CodeEditor({ tabId }) {
             ({currentFile.path})
           </span>
           <select
-            value={currentFile.lang || 'c'}
+            value={editorLang}
             onChange={(e) => {
               const newLang = e.target.value
+              setEditorLang(newLang)
               currentFile.lang = newLang
+              if (fileCache[fileKey]) fileCache[fileKey].lang = newLang
               if (window.__ideActiveCode) window.__ideActiveCode.lang = newLang
-              setCode((prev) => prev)
             }}
             className="px-1.5 py-0.5 rounded text-[9px] uppercase font-bold bg-ide-accent/15 text-ide-accent border border-ide-accent/30 outline-none cursor-pointer hover:border-ide-accent transition-colors"
             title="Language Mode (C, C++, Java, Python, JavaScript)"

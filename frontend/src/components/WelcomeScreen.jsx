@@ -68,7 +68,6 @@ export default function WelcomeScreen() {
         await readDirectory(dirHandle)
         if (files.length > 0) {
           loadFolder(dirHandle.name, files)
-          setSidebarSection('repositories')
         }
       } else if (folderInputRef.current) {
         folderInputRef.current.click()
@@ -100,7 +99,6 @@ export default function WelcomeScreen() {
     if (files.length > 0) {
       const folderName = (rawFiles[0].webkitRelativePath || '').split('/')[0] || 'workspace'
       loadFolder(folderName, files)
-      setSidebarSection('repositories')
     }
   }
 

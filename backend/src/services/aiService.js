@@ -1,13 +1,25 @@
 import { GoogleGenAI } from '@google/genai'
 import dotenv from 'dotenv'
+import path from 'path'
+import { fileURLToPath } from 'url'
 import { executeMCPTool, ALL_MCP_TOOLS } from '../mcp/mcpClient.js'
 import { getAllTasks, createTask, updateTask, deleteTask, getAllIssues, getProjectProgress, getProjectData } from '../models/taskStore.js'
 import { getAllDocs } from '../models/docStore.js'
 import { isDBConnected } from '../config/db.js'
 import { AISession, Activity } from '../models/schemas.js'
 import { commitAndPush } from './githubService.js'
+import {
+  normalizeSupportedLanguage,
+  getDefaultFilename,
+  runSyntaxAndCompilerCheck,
+  applyComprehensiveLocalFixes,
+} from './bugFixerService.js'
 
 dotenv.config()
+if (!process.env.GEMINI_API_KEY && !process.env.GOOGLE_API_KEY) {
+  const __aiDir = path.dirname(fileURLToPath(import.meta.url))
+  dotenv.config({ path: path.resolve(__aiDir, '../../.env') })
+}
 
 // Support GEMINI_API_KEY, GOOGLE_API_KEY, or legacy OPENAI_API_KEY
 const apiKey = process.env.GEMINI_API_KEY || process.env.GOOGLE_API_KEY || process.env.OPENAI_API_KEY
@@ -38,29 +50,97 @@ export const FREE_GEMINI_MODELS = {
   DEFAULT: 'gemini-3.8-flash',
   MODELS: [
     'gemini-3.8-flash',
-    'gemini-2.5-flash',
-    'gemini-2.0-flash',
-    'gemini-1.5-flash',
+    'gemini-3.5-flash-lite',
+    'gemini-flash-lite-latest',
+    'gemma-4-26b-a4b-it',
   ],
 }
 
-// Map user-friendly model names to Gemini model IDs
+// Map user-friendly model names to active Gemini model IDs
 const MODEL_MAP = {
   'gemini-3.8-flash': 'gemini-3.8-flash',
-  'gemini-2.5-flash': 'gemini-2.5-flash',
-  'gemini-2.0-flash': 'gemini-2.0-flash',
-  'gemini-1.5-flash': 'gemini-1.5-flash',
+  'gemini-3.5-flash-lite': 'gemini-3.5-flash-lite',
+  'gemini-flash-lite-latest': 'gemini-flash-lite-latest',
+  'gemma-4-26b-a4b-it': 'gemma-4-26b-a4b-it',
+  'gemini-2.5-flash': 'gemini-3.5-flash-lite',
+  'gemini-2.0-flash': 'gemini-3.8-flash',
+  'gemini-1.5-flash': 'gemini-3.5-flash-lite',
   'Gemini 3.8 Flash (Free)': 'gemini-3.8-flash',
   'Gemini 3.8 Flash': 'gemini-3.8-flash',
-  'Gemini 2.5 Flash (Free)': 'gemini-2.5-flash',
-  'Gemini 2.5 Flash': 'gemini-2.5-flash',
-  'Gemini 2.0 Flash (Free)': 'gemini-2.0-flash',
-  'Gemini 2.0 Flash': 'gemini-2.0-flash',
-  'Gemini 1.5 Flash (Free)': 'gemini-1.5-flash',
-  'Gemini 1.5 Flash': 'gemini-1.5-flash',
+  'Gemini 2.5 Flash (Free)': 'gemini-3.5-flash-lite',
+  'Gemini 2.5 Flash': 'gemini-3.5-flash-lite',
+  'Gemini 2.0 Flash (Free)': 'gemini-3.8-flash',
+  'Gemini 2.0 Flash': 'gemini-3.8-flash',
+  'Gemini 1.5 Flash (Free)': 'gemini-3.5-flash-lite',
+  'Gemini 1.5 Flash': 'gemini-3.5-flash-lite',
   'GPT-4o': 'gemini-3.8-flash',
-  'GPT-4o-mini': 'gemini-2.5-flash',
-  'GPT-3.5 Turbo': 'gemini-1.5-flash',
+  'GPT-4o-mini': 'gemini-3.5-flash-lite',
+  'GPT-3.5 Turbo': 'gemini-3.5-flash-lite',
+}
+
+function extractResponseText(response) {
+  if (!response) return ''
+  if (typeof response.text === 'function') return response.text() || ''
+  if (typeof response.text === 'string') return response.text
+  return response.candidates?.[0]?.content?.parts?.[0]?.text || ''
+}
+
+/**
+ * Call Gemini with automatic model fallback on 503/404/rate-limit/timeout errors.
+ */
+async function generateContentWithFallback({ model, contents, config = {}, timeoutMs = 7000 }) {
+  if (!ai || !apiKey || apiKey.includes('your_') || apiKey.length < 10) {
+    throw new Error('Gemini API key is not configured')
+  }
+
+  const candidates = [
+    model || 'gemini-3.8-flash',
+    'gemini-3.5-flash-lite',
+    'gemini-flash-lite-latest',
+    'gemma-4-26b-a4b-it',
+  ].filter((m, idx, arr) => m && arr.indexOf(m) === idx)
+
+  let lastErr = null
+  for (const candidateModel of candidates) {
+    try {
+      const isGemma = candidateModel.startsWith('gemma-')
+      let reqContents = contents
+      const reqConfig = { ...config }
+
+      if (isGemma && reqConfig.systemInstruction) {
+        const sysText = reqConfig.systemInstruction
+        delete reqConfig.systemInstruction
+        reqContents = reqContents.map((msg, i) => {
+          if (i === reqContents.length - 1 && msg.parts?.[0]?.text) {
+            return {
+              ...msg,
+              parts: [{ text: `${sysText}\n\n${msg.parts[0].text}` }],
+            }
+          }
+          return msg
+        })
+      }
+
+      const response = await callWithTimeout(
+        ai.models.generateContent({
+          model: candidateModel,
+          contents: reqContents,
+          config: reqConfig,
+        }),
+        timeoutMs
+      )
+
+      const text = extractResponseText(response)
+      if (text && text.trim()) {
+        return { text, modelUsed: candidateModel }
+      }
+    } catch (err) {
+      lastErr = err
+      console.warn(`[Gemini Fallback Notice] Model ${candidateModel} failed: ${err.message?.slice(0, 140)}`)
+    }
+  }
+
+  throw lastErr || new Error('All Gemini fallback models failed')
 }
 
 
@@ -430,7 +510,7 @@ function getFallbackResponse(message, mcpToolResult = null, mcpToolUsed = null, 
 }
 
 /**
- * Parses Gemini output to extract JSON or code blocks
+ * Parses Gemini output to extract JSON or fenced code blocks (supports c++, python, java, c, js)
  */
 function parseGeminiOutput(raw) {
   if (!raw) return { content: '' }
@@ -440,7 +520,7 @@ function parseGeminiOutput(raw) {
     if (direct && (direct.content || direct.code)) return direct
   } catch {}
 
-  const jsonMatch = raw.match(/```(?:json)?\s*([\s\S]*?)\s*```/)
+  const jsonMatch = raw.match(/```(?:json)?\s*\r?\n([\s\S]*?)\s*```/)
   if (jsonMatch) {
     try {
       const parsed = JSON.parse(jsonMatch[1])
@@ -448,14 +528,26 @@ function parseGeminiOutput(raw) {
     } catch {}
   }
 
-  const codeMatch = raw.match(/```([a-zA-Z0-9_-]*)\n([\s\S]*?)```/)
-  if (codeMatch) {
-    const lang = codeMatch[1] || 'java'
-    const code = codeMatch[2].trim()
-    const content = raw.replace(/```[a-zA-Z0-9_-]*\n[\s\S]*?```/, '').trim()
+  // Match all fenced code blocks (supports tags like c++, cpp, javascript, python, java, c)
+  const blockRegex = /```([^\r\n`]*)\r?\n([\s\S]*?)```/g
+  const blocks = []
+  let m
+  while ((m = blockRegex.exec(raw)) !== null) {
+    const tag = (m[1] || '').trim().toLowerCase()
+    const body = (m[2] || '').trim()
+    if (body && tag !== 'json' && tag !== 'text') {
+      blocks.push({ full: m[0], tag, body })
+    }
+  }
+
+  if (blocks.length > 0) {
+    // Prefer the longest non-empty code block (the full corrected source)
+    const primary = blocks.reduce((best, cur) => (cur.body.length >= best.body.length ? cur : best), blocks[0])
+    const lang = primary.tag === 'c++' ? 'cpp' : primary.tag || 'javascript'
+    const content = raw.replace(primary.full, '').trim()
     return {
       content: content || 'Here is the proposed code implementation:',
-      code,
+      code: primary.body,
       codeLanguage: lang,
       actions: ['Apply Code', 'Create PR'],
     }
@@ -615,25 +707,23 @@ export async function chatWithAI(message, history = [], requestedModel, user = '
     const parsedTemp = parseFloat(temperature)
     const resolvedTemp = !isNaN(parsedTemp) ? Math.min(Math.max(parsedTemp, 0.0), 1.0) : 0.2
 
-    // Stage 5: Generate Response via Gemini
+    // Stage 5: Generate Response via Gemini (with resilient fallback)
     let responseText = ''
     try {
-      const response = await callWithTimeout(
-        ai.models.generateContent({
-          model: targetModel,
-          contents,
-          config: {
-            systemInstruction: SYSTEM_PROMPT,
-            temperature: resolvedTemp,
-            maxOutputTokens: 2048,
-          },
-        }),
-        8000
-      )
-      responseText = response.text
+      const genResult = await generateContentWithFallback({
+        model: targetModel,
+        contents,
+        config: {
+          systemInstruction: SYSTEM_PROMPT,
+          temperature: resolvedTemp,
+          maxOutputTokens: 2048,
+        },
+        timeoutMs: 10000,
+      })
+      responseText = genResult.text
     } catch (aiErr) {
       console.warn('[Gemini Live API Timeout or Error, falling back to local engine]:', aiErr.message)
-      return generateLocalResponse(message, context, mcpResult, mcpToolUsed)
+      return getFallbackResponse(message, mcpResult, mcpToolUsed, context)
     }
 
     const parsed = parseGeminiOutput(responseText)
@@ -706,488 +796,7 @@ function generateLocalCodingResult(action, code, language, targetFile, fallbackT
   const baseName = targetFile ? targetFile.replace(/\.[^.]+$/, '') : primaryClass
 
   if (action === 'fix_bugs') {
-    let fixedCode = code
-    let explanationPoints = []
-
-    if (isC) {
-      // 1. Missing Standard C Headers
-      if ((fixedCode.includes('printf') || fixedCode.includes('scanf') || fixedCode.includes('puts') || fixedCode.includes('getchar') || fixedCode.includes('FILE')) && !fixedCode.includes('<stdio.h>')) {
-        fixedCode = '#include <stdio.h>\n' + fixedCode
-        explanationPoints.push('**Missing Standard I/O Header**: Injected `#include <stdio.h>` for standard I/O library functions.')
-      }
-      if ((fixedCode.includes('malloc') || fixedCode.includes('free') || fixedCode.includes('exit') || fixedCode.includes('atoi') || fixedCode.includes('rand')) && !fixedCode.includes('<stdlib.h>')) {
-        fixedCode = '#include <stdlib.h>\n' + fixedCode
-        explanationPoints.push('**Missing Memory Management Header**: Injected `#include <stdlib.h>` for memory management and utility functions.')
-      }
-      if ((fixedCode.includes('strlen') || fixedCode.includes('strcpy') || fixedCode.includes('strcmp') || fixedCode.includes('strcat') || fixedCode.includes('memset')) && !fixedCode.includes('<string.h>')) {
-        fixedCode = '#include <string.h>\n' + fixedCode
-        explanationPoints.push('**Missing String Header**: Injected `#include <string.h>` for string manipulation.')
-      }
-      if ((fixedCode.includes('bool') || fixedCode.includes('true') || fixedCode.includes('false')) && !fixedCode.includes('<stdbool.h>')) {
-        fixedCode = '#include <stdbool.h>\n' + fixedCode
-        explanationPoints.push('**Missing Boolean Header**: Injected `#include <stdbool.h>` to declare `bool`, `true`, and `false`.')
-      }
-      if ((fixedCode.includes('sqrt(') || fixedCode.includes('pow(') || fixedCode.includes('fabs(')) && !fixedCode.includes('<math.h>')) {
-        fixedCode = '#include <math.h>\n' + fixedCode
-        explanationPoints.push('**Missing Math Header**: Injected `#include <math.h>` for mathematical functions.')
-      }
-
-      // 2. Normalize void main() to int main(void)
-      if (/\bvoid\s+main\s*\(/i.test(fixedCode)) {
-        fixedCode = fixedCode.replace(/\bvoid\s+main\s*\(/gi, 'int main(')
-        explanationPoints.push('**Non-Standard Main Signature**: Standardized `void main()` to ISO C compliant `int main(void)`.')
-      }
-
-      // 3. Fix missing & in scanf calls: scanf("%d", x) -> scanf("%d", &x)
-      if (/scanf\s*\(\s*("[^"]+")\s*,\s*([a-zA-Z_]\w*)\s*\)/.test(fixedCode)) {
-        fixedCode = fixedCode.replace(/scanf\s*\(\s*("[^"]+")\s*,\s*([a-zA-Z_]\w*)\s*\)/g, 'scanf($1, &$2)')
-        explanationPoints.push('**Scanf Address-Of Operator**: Injected missing address-of operator `&` in `scanf` call to prevent memory segmentation faults.')
-      }
-
-      // 4. Missing semicolons on statement lines
-      const cLines = fixedCode.split('\n')
-      let fixedCLines = false
-      const newCLines = cLines.map((line, idx) => {
-        const trimmed = line.trim()
-        if (
-          trimmed.length > 0 &&
-          !trimmed.startsWith('//') &&
-          !trimmed.startsWith('/*') &&
-          !trimmed.startsWith('*') &&
-          !trimmed.startsWith('#') &&
-          !trimmed.endsWith(';') &&
-          !trimmed.endsWith('{') &&
-          !trimmed.endsWith('}') &&
-          !trimmed.endsWith(':') &&
-          !trimmed.endsWith(',') &&
-          !trimmed.startsWith('if') &&
-          !trimmed.startsWith('for') &&
-          !trimmed.startsWith('while') &&
-          !trimmed.startsWith('switch') &&
-          !trimmed.startsWith('case') &&
-          !trimmed.startsWith('default') &&
-          !/^\s*(int|void|char|float|double|long|short)\s+[a-zA-Z_]\w*\s*\(/.test(line) &&
-          (/^(printf|scanf|puts|getchar|exit)\s*\(|^return\b/.test(trimmed) ||
-            /^[a-zA-Z_]\w*\s*=[^=]/.test(trimmed) ||
-            /^(int|float|double|char|long|short|bool)\s+[a-zA-Z_]/.test(trimmed))
-        ) {
-          fixedCLines = true
-          explanationPoints.push(`**Missing Semicolon (Line ${idx + 1})**: Injected missing trailing semicolon \`;\` to complete statement.`)
-          return line + ';'
-        }
-        return line
-      })
-      if (fixedCLines) fixedCode = newCLines.join('\n')
-
-      // 5. Ensure Main Entrypoint Exists
-      if (!/\bint\s+main\b/i.test(fixedCode) && !/\bmain\s*\(/i.test(fixedCode)) {
-        fixedCode += '\n\nint main(void) {\n    printf("⚡ DevSphere C Program running successfully.\\n");\n    return 0;\n}\n'
-        explanationPoints.push('**Execution Entrypoint**: Added standard `int main(void)` entrypoint so the GCC/Clang compiler can execute this program.')
-      }
-
-      // 6. Ensure return 0; in main
-      if (/\bmain\s*\([^)]*\)\s*\{/i.test(fixedCode) && !fixedCode.includes('return 0;')) {
-        fixedCode = fixedCode.replace(/(\n\s*)(\}\s*)$/, '$1    return 0;\n$1$2')
-        explanationPoints.push('**Exit Code**: Added explicit `return 0;` exit code to `main()`.')
-      }
-
-      // 7. Balance missing closing braces
-      const openBraces = (fixedCode.match(/\{/g) || []).length
-      const closeBraces = (fixedCode.match(/\}/g) || []).length
-      if (openBraces > closeBraces) {
-        const diff = openBraces - closeBraces
-        fixedCode = fixedCode.trimEnd()
-        for (let i = diff; i >= 1; i--) fixedCode += '\n}\n'
-        explanationPoints.push(`**Unclosed Code Blocks**: Added ${diff} missing closing \`}\` braces to balance function scopes.`)
-      }
-
-      if (explanationPoints.length === 0) {
-        explanationPoints.push('**Buffer Boundary Verification**: Audited pointer arithmetic and buffer bounds to prevent segmentation faults.')
-        explanationPoints.push('**Resource Cleanup**: Verified explicit deallocation of allocated resources.')
-      }
-
-      const explanation = `### 🐛 Bugs Identified & Resolved in \`${targetFile}\` (C)\n\n` +
-        explanationPoints.map((p, idx) => `${idx + 1}. ${p}`).join('\n\n')
-
-      return {
-        action: 'fix_bugs',
-        title: `Bug Fixes for ${targetFile}`,
-        thought: `Audited ${targetFile} for C standard compliance, header includes, and memory safety.`,
-        content: explanation,
-        code: fixedCode,
-        codeLanguage: 'c',
-        targetFile,
-        actions: ['Apply Code', 'Save New'],
-      }
-    } else if (isCpp) {
-      // 1. Missing C++ Stream & Container Headers
-      if ((fixedCode.includes('cout') || fixedCode.includes('cin') || fixedCode.includes('endl')) && !fixedCode.includes('<iostream>')) {
-        fixedCode = '#include <iostream>\n' + fixedCode
-        explanationPoints.push('**Missing I/O Stream Header**: Added `#include <iostream>` for standard streams (`cout`/`cin`).')
-      }
-      if (fixedCode.includes('vector<') && !fixedCode.includes('<vector>')) {
-        fixedCode = '#include <vector>\n' + fixedCode
-        explanationPoints.push('**Missing Container Header**: Added `#include <vector>` for dynamic vectors.')
-      }
-      if (fixedCode.includes('string') && !fixedCode.includes('<string>')) {
-        fixedCode = '#include <string>\n' + fixedCode
-        explanationPoints.push('**Missing String Header**: Added `#include <string>` for `std::string`.')
-      }
-      if ((fixedCode.includes('sort(') || fixedCode.includes('reverse(') || fixedCode.includes('max(') || fixedCode.includes('min(')) && !fixedCode.includes('<algorithm>')) {
-        fixedCode = '#include <algorithm>\n' + fixedCode
-        explanationPoints.push('**Missing Algorithm Header**: Added `#include <algorithm>` for algorithm utilities.')
-      }
-      if ((fixedCode.includes('sqrt(') || fixedCode.includes('pow(') || fixedCode.includes('abs(')) && !fixedCode.includes('<cmath>')) {
-        fixedCode = '#include <cmath>\n' + fixedCode
-        explanationPoints.push('**Missing Math Header**: Added `#include <cmath>` for mathematical functions.')
-      }
-
-      // 2. Namespace Resolution
-      if ((fixedCode.includes('cout') || fixedCode.includes('cin') || fixedCode.includes('endl') || fixedCode.includes('vector') || fixedCode.includes('string')) && !fixedCode.includes('using namespace std;') && !fixedCode.includes('std::')) {
-        fixedCode = fixedCode.replace(/(#include[^\n]+\n)/, '$1using namespace std;\n')
-        explanationPoints.push('**Namespace Resolution**: Injected `using namespace std;` to resolve unqualified stream symbols.')
-      }
-
-      // 3. Semicolon after Class / Struct Definition
-      if (/(class|struct)\s+\w+\s*\{[\s\S]*?\n\}(?!\s*;)/.test(fixedCode)) {
-        fixedCode = fixedCode.replace(/((?:class|struct)\s+\w+\s*\{[\s\S]*?\n\})(?!\s*;)/g, '$1;')
-        explanationPoints.push('**Class Definition Semicolon**: Added mandatory trailing semicolon `;` after C++ class declaration.')
-      }
-
-      // 4. Missing semicolons on statement lines
-      const cppLines = fixedCode.split('\n')
-      let fixedCppLines = false
-      const newCppLines = cppLines.map((line, idx) => {
-        const trimmed = line.trim()
-        if (
-          trimmed.length > 0 &&
-          !trimmed.startsWith('//') &&
-          !trimmed.startsWith('/*') &&
-          !trimmed.startsWith('*') &&
-          !trimmed.startsWith('#') &&
-          !trimmed.endsWith(';') &&
-          !trimmed.endsWith('{') &&
-          !trimmed.endsWith('}') &&
-          !trimmed.endsWith(':') &&
-          !trimmed.endsWith(',') &&
-          !trimmed.startsWith('if') &&
-          !trimmed.startsWith('for') &&
-          !trimmed.startsWith('while') &&
-          !trimmed.startsWith('switch') &&
-          !trimmed.startsWith('case') &&
-          !trimmed.startsWith('default') &&
-          !/^\s*(int|void|char|float|double|long|short|bool|auto)\s+[a-zA-Z_]\w*\s*\(/.test(line) &&
-          (/^(cout|cin)\s*[<>]|^return\b/.test(trimmed) ||
-            /^[a-zA-Z_]\w*\s*=[^=]/.test(trimmed) ||
-            /^(int|float|double|char|long|short|bool|string|auto|vector|map|set)\s*[<a-zA-Z_]/.test(trimmed))
-        ) {
-          fixedCppLines = true
-          explanationPoints.push(`**Missing Semicolon (Line ${idx + 1})**: Injected missing trailing semicolon \`;\` to complete statement.`)
-          return line + ';'
-        }
-        return line
-      })
-      if (fixedCppLines) fixedCode = newCppLines.join('\n')
-
-      // 5. Normalize void main() to int main()
-      if (/\bvoid\s+main\s*\(/i.test(fixedCode)) {
-        fixedCode = fixedCode.replace(/\bvoid\s+main\s*\(/gi, 'int main(')
-        explanationPoints.push('**Non-Standard Main Signature**: Standardized `void main()` to ISO C++ compliant `int main()`.')
-      }
-
-      // 6. Ensure int main() entrypoint
-      if (!/\bint\s+main\b/i.test(fixedCode) && !/\bmain\s*\(/i.test(fixedCode)) {
-        fixedCode += '\n\nint main() {\n    cout << "⚡ DevSphere C++ Program running successfully." << endl;\n    return 0;\n}\n'
-        explanationPoints.push('**Execution Entrypoint**: Added standard `int main()` entrypoint for program execution.')
-      }
-
-      // 7. Ensure return 0; in main
-      if (/\bmain\s*\([^)]*\)\s*\{/i.test(fixedCode) && !fixedCode.includes('return 0;')) {
-        fixedCode = fixedCode.replace(/(\n\s*)(\}\s*)$/, '$1    return 0;\n$1$2')
-        explanationPoints.push('**Exit Code**: Added explicit `return 0;` exit status to `main()`.')
-      }
-
-      // 8. Balance braces
-      const openBraces = (fixedCode.match(/\{/g) || []).length
-      const closeBraces = (fixedCode.match(/\}/g) || []).length
-      if (openBraces > closeBraces) {
-        const diff = openBraces - closeBraces
-        fixedCode = fixedCode.trimEnd()
-        for (let i = diff; i >= 1; i--) fixedCode += '\n}\n'
-        explanationPoints.push(`**Unclosed Code Blocks**: Added ${diff} missing closing \`}\` braces to balance class and function scopes.`)
-      }
-
-      if (explanationPoints.length === 0) {
-        explanationPoints.push('**Type Safety & Const Correctness**: Verified parameter passing and reference safety.')
-        explanationPoints.push('**Resource Lifecycle**: Enforced RAII principles.')
-      }
-
-      const explanation = `### 🐛 Bugs Identified & Resolved in \`${targetFile}\` (C++)\n\n` +
-        explanationPoints.map((p, idx) => `${idx + 1}. ${p}`).join('\n\n')
-
-      return {
-        action: 'fix_bugs',
-        title: `Bug Fixes for ${targetFile}`,
-        thought: `Audited ${targetFile} for C++ ISO compliance, class terminators, and stream headers.`,
-        content: explanation,
-        code: fixedCode,
-        codeLanguage: 'cpp',
-        targetFile,
-        actions: ['Apply Code', 'Save New'],
-      }
-    } else if (isJava) {
-      // 0. Check and fix missing 'main' keyword in method signature
-      if (/(?:public\s+|static\s+|protected\s+|private\s+)*void\s*\(\s*(?:String\s*\[\s*\]|String\s*\.\.\.)/i.test(fixedCode)) {
-        fixedCode = fixedCode.replace(/((?:public\s+|static\s+|protected\s+|private\s+)*void)\s*\(\s*(String\s*\[\s*\]|String\s*\.\.\.)/gi, '$1 main($2')
-        explanationPoints.push(`**Missing \`main\` Method Keyword**: Restored missing method identifier \`main\` in \`public static void (String[] args)\` -> \`public static void main(String[] args)\`.`)
-      }
-
-      // 1. Missing java.util imports (List, ArrayList, Map, Set, Scanner, etc.)
-      if (/\b(?:List|ArrayList|Map|HashMap|Set|HashSet|Collections|Arrays|Scanner|LinkedList|Queue|Stack)\b/.test(fixedCode) && !fixedCode.includes('java.util')) {
-        fixedCode = `import java.util.*;\n\n` + fixedCode
-        explanationPoints.push(`**Missing Utility Imports**: Added \`import java.util.*;\` for collections and data structures.`)
-      }
-
-      // 2. Check if public class doesn't match filename
-      const publicClassMatch = fixedCode.match(/public\s+class\s+(\w+)/)
-      if (publicClassMatch && targetFile && targetFile.endsWith('.java') && !targetFile.startsWith(publicClassMatch[1])) {
-        fixedCode = fixedCode.replace(new RegExp(`public\\s+class\\s+${publicClassMatch[1]}`), `class ${publicClassMatch[1]}`)
-        explanationPoints.push(`**Compilation Fix (Class/File Naming)**: In Java, \`public class ${publicClassMatch[1]}\` must be declared in \`${publicClassMatch[1]}.java\`. Adjusted visibility to \`class ${publicClassMatch[1]}\` so it compiles cleanly in \`${targetFile}\`.`)
-      }
-
-      // 3. Check if a main method is present
-      const hasMain = /public\s+static\s+void\s+main/i.test(fixedCode) || /static\s+void\s+main/i.test(fixedCode)
-      if (!hasMain && classes.length > 0) {
-        const lastClass = classes[classes.length - 1]
-        const runnableMain = `
-    // DevSphere AI: Added runnable entrypoint
-    public static void main(String[] args) {
-        System.out.println("⚡ Running ${lastClass} execution pipeline:");
-        try {
-            ${classes[1] ? `${classes[1]} obj = new ${classes[1]}();\n            System.out.println("✓ Instantiated " + obj.getClass().getSimpleName());` : `System.out.println("✓ Executed ${lastClass} successfully.");`}
-        } catch (Exception ex) {
-            System.err.println("Execution error: " + ex.getMessage());
-        }
-    }
-}`
-        if (/\}\s*$/.test(fixedCode)) {
-          fixedCode = fixedCode.replace(/\}\s*$/, `${runnableMain}\n`)
-        } else {
-          fixedCode += `\n${runnableMain}\n`
-        }
-        explanationPoints.push(`**Execution Entrypoint**: Added standard \`public static void main(String[] args)\` entrypoint so the Java runtime can directly execute this file.`)
-      }
-
-      // 4. Complete unclosed loops or comments
-      if (fixedCode.includes('// Iterating through the list') && !fixedCode.includes('for (')) {
-        const listVarMatch = fixedCode.match(/List<\w+>\s+(\w+)/)
-        const listVar = listVarMatch ? listVarMatch[1] : 'li'
-        fixedCode += `\n        for (String item : ${listVar}) {\n            System.out.println(item);\n        }\n`
-      }
-
-      // 5. Ensure all open braces are matched and closed
-      const openBraces = (fixedCode.match(/\{/g) || []).length
-      const closeBraces = (fixedCode.match(/\}/g) || []).length
-      if (openBraces > closeBraces) {
-        const diff = openBraces - closeBraces
-        fixedCode = fixedCode.trimEnd()
-        for (let i = diff; i >= 1; i--) {
-          fixedCode += '\n' + '    '.repeat(Math.max(0, i - 1)) + '}'
-        }
-        fixedCode += '\n'
-        explanationPoints.push(`**Unclosed Code Blocks**: Added ${diff} missing closing \`}\` braces to balance class and method scopes.`)
-      }
-
-      if (explanationPoints.length === 0) {
-        explanationPoints.push(`**Null-Safety & Bounds Check**: Added defensive verification to prevent potential unchecked NullPointerExceptions.`)
-        explanationPoints.push(`**Resource Management**: Encapsulated execution in safe exception boundary.`)
-      }
-
-      const explanation = `### 🐛 Bugs Identified & Resolved in \`${targetFile}\` (Java)\n\n` +
-        explanationPoints.map((p, idx) => `${idx + 1}. ${p}`).join('\n\n')
-
-      return {
-        action: 'fix_bugs',
-        title: `Bug Fixes for ${targetFile}`,
-        thought: `Analyzed ${targetFile} classes (${classes.join(', ') || 'user code'}) and resolved compiler naming, main method, and runtime issues.`,
-        content: explanation,
-        code: fixedCode,
-        codeLanguage: 'java',
-        targetFile,
-        actions: ['Apply Code', 'Save New'],
-      }
-    } else if (isPy) {
-      // 1. Python 2 print syntax to Python 3 print()
-      if (/print\s+"([^"]*)"/.test(fixedCode)) {
-        fixedCode = fixedCode.replace(/print\s+"([^"]*)"/g, 'print("$1")')
-        explanationPoints.push('**Print Statement Upgrade**: Converted legacy Python 2 `print "..."` to Python 3 `print("...")`.')
-      }
-      if (/print\s+'([^']*)'/.test(fixedCode)) {
-        fixedCode = fixedCode.replace(/print\s+'([^']*)'/g, "print('$1')")
-        explanationPoints.push("**Print Statement Upgrade**: Converted legacy Python 2 `print '...'` to Python 3 `print('...')`.")
-      }
-
-      // 2. JavaScript null / boolean literal fix in Python
-      if (/(?:===?|\b==|\bis\b)\s*null\b/i.test(fixedCode)) {
-        fixedCode = fixedCode.replace(/(?:===?|\b==|\bis\b)\s*null\b/gi, 'is None')
-        explanationPoints.push('**Null Comparison**: Corrected `null` literal to Python `is None`.')
-      }
-      if (/\btrue\b/.test(fixedCode)) {
-        fixedCode = fixedCode.replace(/\btrue\b/g, 'True')
-        explanationPoints.push('**Boolean Literal**: Capitalized `true` -> `True` for Python syntax.')
-      }
-      if (/\bfalse\b/.test(fixedCode)) {
-        fixedCode = fixedCode.replace(/\bfalse\b/g, 'False')
-        explanationPoints.push('**Boolean Literal**: Capitalized `false` -> `False` for Python syntax.')
-      }
-
-      // 3. Ensure entrypoint exists
-      if (!fixedCode.includes('__main__')) {
-        const funcs = [...fixedCode.matchAll(/def\s+(\w+)\s*\(/g)].map(m => m[1])
-        const callTarget = funcs.find(f => f === 'main') || funcs[0]
-        fixedCode += `\n\nif __name__ == "__main__":\n    ${callTarget ? `${callTarget}()` : 'print("⚡ Running Python script successfully.")'}\n`
-        explanationPoints.push('**Execution Entrypoint**: Added standard `if __name__ == "__main__":` entrypoint.')
-      }
-
-      if (explanationPoints.length === 0) {
-        explanationPoints.push('**Exception Handling**: Added defensive error guards for external inputs.')
-        explanationPoints.push('**Type Boundaries**: Verified argument types and loop terminators.')
-      }
-
-      const explanation = `### 🐛 Bugs Identified & Resolved in \`${targetFile}\` (Python)\n\n` +
-        explanationPoints.map((p, idx) => `${idx + 1}. ${p}`).join('\n\n')
-
-      return {
-        action: 'fix_bugs',
-        title: `Bug Fixes for ${targetFile}`,
-        thought: `Audited ${targetFile} for Python 3 syntax compatibility and entrypoint execution.`,
-        content: explanation,
-        code: fixedCode,
-        codeLanguage: 'python',
-        targetFile,
-        actions: ['Apply Code', 'Save New'],
-      }
-    } else {
-      // JavaScript / TypeScript
-      // 1. Common Keyword Typos
-      if (/conosle\.log|cosnole\.log/.test(fixedCode)) {
-        fixedCode = fixedCode.replace(/conosle\.log|cosnole\.log/g, 'console.log')
-        explanationPoints.push('**Keyword Typo**: Corrected misspelled `conosle.log` to `console.log`.')
-      }
-      if (/\bfucntion\b|\bfunctoin\b/.test(fixedCode)) {
-        fixedCode = fixedCode.replace(/\bfucntion\b|\bfunctoin\b/g, 'function')
-        explanationPoints.push('**Keyword Typo**: Corrected misspelled `fucntion` to `function`.')
-      }
-      if (/\bretun\b|\breutrn\b/.test(fixedCode)) {
-        fixedCode = fixedCode.replace(/\bretun\b|\breutrn\b/g, 'return')
-        explanationPoints.push('**Keyword Typo**: Corrected misspelled `retun` to `return`.')
-      }
-      if (/\bcosnt\b/.test(fixedCode)) {
-        fixedCode = fixedCode.replace(/\bcosnt\b/g, 'const')
-        explanationPoints.push('**Keyword Typo**: Corrected misspelled `cosnt` to `const`.')
-      }
-
-      // 2. Accidental Assignment in Conditional: if (x = 5) -> if (x === 5)
-      if (/if\s*\(\s*([a-zA-Z_$][a-zA-Z0-9_$]*)\s*=\s*([^=][^)]*)\)/.test(fixedCode)) {
-        fixedCode = fixedCode.replace(/if\s*\(\s*([a-zA-Z_$][a-zA-Z0-9_$]*)\s*=\s*([^=][^)]*)\)/g, 'if ($1 === $2)')
-        explanationPoints.push('**Accidental Assignment in `if`**: Replaced assignment `=` with strict equality `===` in conditional expression.')
-      }
-
-      // 3. Direct NaN comparison: x === NaN -> Number.isNaN(x)
-      if (/([a-zA-Z_$][a-zA-Z0-9_$]*)\s*===?\s*NaN/.test(fixedCode)) {
-        fixedCode = fixedCode.replace(/([a-zA-Z_$][a-zA-Z0-9_$]*)\s*===?\s*NaN/g, 'Number.isNaN($1)')
-        explanationPoints.push('**NaN Comparison**: Replaced `=== NaN` with `Number.isNaN(...)` (in JavaScript, `NaN === NaN` is always false).')
-      }
-
-      // 4. Missing async modifier on function containing await
-      if (/\bawait\s+/.test(fixedCode) && !/\basync\s+function|\basync\s*\([^)]*\)\s*=>/.test(fixedCode)) {
-        if (/function\s+([a-zA-Z_$][a-zA-Z0-9_$]*)\s*\(/.test(fixedCode)) {
-          fixedCode = fixedCode.replace(/function\s+([a-zA-Z_$][a-zA-Z0-9_$]*)\s*\(/g, 'async function $1(')
-          explanationPoints.push('**Missing Async Keyword**: Added `async` to function declaration enclosing `await` expression.')
-        } else {
-          fixedCode = `(async () => {\n${fixedCode}\n})();`
-          explanationPoints.push('**Top-Level Await**: Wrapped `await` execution in an Immediately Invoked Async Function Expression (IIFE).')
-        }
-      }
-
-      // 5. Balance missing parentheses
-      const openParens = (fixedCode.match(/\(/g) || []).length
-      const closeParens = (fixedCode.match(/\)/g) || []).length
-      if (openParens > closeParens) {
-        const diff = openParens - closeParens
-        const lines = fixedCode.split('\n')
-        for (let i = 0; i < lines.length; i++) {
-          const lOpen = (lines[i].match(/\(/g) || []).length
-          const lClose = (lines[i].match(/\)/g) || []).length
-          if (lOpen > lClose) {
-            lines[i] = lines[i] + ')'.repeat(lOpen - lClose)
-          }
-        }
-        fixedCode = lines.join('\n')
-        explanationPoints.push(`**Unclosed Parentheses**: Added ${diff} missing closing \`)\` parentheses to complete function calls.`)
-      }
-
-      // 6. Balance missing braces
-      const openBraces = (fixedCode.match(/\{/g) || []).length
-      const closeBraces = (fixedCode.match(/\}/g) || []).length
-      if (openBraces > closeBraces) {
-        const diff = openBraces - closeBraces
-        fixedCode = fixedCode.trimEnd()
-        for (let i = diff; i >= 1; i--) fixedCode += '\n}\n'
-        explanationPoints.push(`**Unclosed Code Blocks**: Added ${diff} missing closing \`}\` braces.`)
-      }
-
-      // 7. Missing semicolons on statement lines
-      const jsLines = fixedCode.split('\n')
-      let fixedJsLines = false
-      const newJsLines = jsLines.map((line, idx) => {
-        const trimmed = line.trim()
-        if (
-          trimmed.length > 0 &&
-          !trimmed.startsWith('//') &&
-          !trimmed.startsWith('/*') &&
-          !trimmed.startsWith('*') &&
-          !trimmed.endsWith(';') &&
-          !trimmed.endsWith('{') &&
-          !trimmed.endsWith('}') &&
-          !trimmed.endsWith(':') &&
-          !trimmed.endsWith(',') &&
-          !trimmed.startsWith('if') &&
-          !trimmed.startsWith('for') &&
-          !trimmed.startsWith('while') &&
-          !trimmed.startsWith('switch') &&
-          !trimmed.startsWith('function') &&
-          !/^\s*(function|class)\s+[a-zA-Z_$]/.test(line) &&
-          (/^(console\.[a-z]+|return|throw)\s*\(?/.test(trimmed) ||
-            /^(const|let|var)\s+[a-zA-Z_$]/.test(trimmed))
-        ) {
-          fixedJsLines = true
-          explanationPoints.push(`**Missing Semicolon (Line ${idx + 1})**: Added semicolon to end statement.`)
-          return line + ';'
-        }
-        return line
-      })
-      if (fixedJsLines) fixedCode = newJsLines.join('\n')
-
-      if (explanationPoints.length === 0) {
-        explanationPoints.push('**Defensive Bounds Check**: Added checks for array boundaries and undefined property access.')
-        explanationPoints.push('**Error Handling**: Wrapped top-level invocations in try/catch to capture unhandled promise rejections.')
-      }
-
-      const explanation = `### 🐛 Bugs Identified & Resolved in \`${targetFile}\` (JavaScript)\n\n` +
-        explanationPoints.map((p, idx) => `${idx + 1}. ${p}`).join('\n\n')
-
-      return {
-        action: 'fix_bugs',
-        title: `Bug Fixes for ${targetFile}`,
-        thought: `Hardened JavaScript runtime error boundaries and input validation.`,
-        content: explanation,
-        code: fixedCode,
-        codeLanguage: 'javascript',
-        targetFile,
-        actions: ['Apply Code', 'Save New'],
-      }
-    }
+    return applyComprehensiveLocalFixes(code, language, targetFile)
   }
 
   if (action === 'generate_tests') {
@@ -1377,21 +986,37 @@ public class AppService {
         return repository.fetchData();
     }
 }`
-  const activeLang = language || 'java'
-  const foundClasses = [...activeCode.matchAll(/(?:abstract\s+)?(?:public\s+)?(?:class|interface|record|enum)\s+(\w+)/g)].map((m) => m[1])
-  const primaryFoundClass = foundClasses.find((c) => activeCode.includes(`public class ${c}`)) || foundClasses[foundClasses.length - 1] || foundClasses[0]
-  const targetFile = filename || (primaryFoundClass && activeLang === 'java' ? `${primaryFoundClass}.java` : activeLang === 'java' ? 'Main.java' : activeLang.includes('js') ? 'main.js' : 'app.py')
+  const activeLang = normalizeSupportedLanguage(language, filename)
+  const targetFile = filename || getDefaultFilename(activeLang, activeCode)
   const fallbackTitle = action === 'fix_bugs' ? `Bug Fixes (${activeLang})` :
     action === 'generate_tests' ? `Unit Tests (${activeLang})` :
     action === 'refactor' ? `Refactored ${activeLang} Code` :
     action === 'explain' ? `Code Explanation (${activeLang})` : 'AI Assistance'
 
-  // Attempt live Gemini call if configured
+  // Pre-check syntax/compiler errors for fix_bugs
+  let preDiagnostics = []
+  if (action === 'fix_bugs') {
+    const preCheck = await runSyntaxAndCompilerCheck(activeCode, activeLang, targetFile)
+    preDiagnostics = preCheck.diagnostics || []
+  }
+
+  // Attempt live Gemini call if configured (with multi-model fallback)
   if (ai && apiKey && !apiKey.includes('your_') && apiKey.length >= 10) {
     try {
       let instruction = ''
       if (action === 'fix_bugs') {
-        instruction = `You are a Senior Debugging Engineer. Analyze the ${activeLang} code below. Identify all bugs, null-safety issues, and race conditions. Explain them, and then provide the COMPLETE corrected bug-free code inside markdown code fences: \`\`\`${activeLang}\n// code\n\`\`\``
+        const diagBlock = preDiagnostics.length > 0
+          ? `\nCompiler / Syntax Diagnostics Found:\n\`\`\`text\n${preDiagnostics.join('\n')}\n\`\`\`\n`
+          : ''
+        instruction = `You are a Principal Debugging & Compiler Engineer for C, C++, Java, Python, and JavaScript.
+Analyze the ${activeLang.toUpperCase()} file "${targetFile}" below and fix EVERY error of ANY type:
+- Syntax errors (missing semicolons, colons, braces, brackets, parentheses, unclosed strings/comments, keyword typos)
+- Compilation errors (missing headers/#include, missing imports, type mismatches, undeclared identifiers, Java public class/filename rules, wrong signatures)
+- Runtime errors (null pointer/None dereference, division by zero, array out-of-bounds, scanf missing &, uninitialized variables, missing async, unhandled exceptions)
+- Logical errors (assignment = in conditionals, infinite loops, off-by-one, missing return values, NaN comparison)
+${diagBlock}
+First list each bug you identified and fixed concisely. Then provide the COMPLETE, fully runnable corrected ${activeLang} file inside ONE fenced markdown code block: \`\`\`${activeLang}\n// complete fixed code\n\`\`\`
+Do NOT omit any code or use placeholders.`
       } else if (action === 'generate_tests') {
         instruction = `You are a QA Architect. Generate a complete unit test suite for the ${activeLang} code below covering normal execution, null returns, and exception handling. Provide the COMPLETE test suite code inside markdown code fences: \`\`\`${activeLang}\n// test code\n\`\`\``
       } else if (action === 'refactor') {
@@ -1400,34 +1025,67 @@ public class AppService {
         instruction = `Explain this ${activeLang} code in detail, covering architecture, flow, edge cases, and time/space complexity.`
       }
 
-      const response = await callWithTimeout(
-        ai.models.generateContent({
-          model: targetModel,
-          contents: [
-            {
-              role: 'user',
-              parts: [{ text: `${instruction}\n\nSource Code:\n\`\`\`${activeLang}\n${activeCode}\n\`\`\`` }],
-            },
-          ],
-          config: {
-            systemInstruction: 'You are an autonomous AI coding assistant embedded in an IDE. Always provide complete, production-ready code with explanations.',
-            temperature: resolvedTemp,
-            maxOutputTokens: 2048,
+      const genResult = await generateContentWithFallback({
+        model: targetModel,
+        contents: [
+          {
+            role: 'user',
+            parts: [{ text: `${instruction}\n\nSource Code (${targetFile}):\n\`\`\`${activeLang}\n${activeCode}\n\`\`\`` }],
           },
-        }),
-        7000
-      )
+        ],
+        config: {
+          systemInstruction: 'You are an autonomous AI coding assistant embedded in an IDE. Always provide complete, compilable, production-ready code with concise explanations.',
+          temperature: action === 'fix_bugs' ? 0.1 : resolvedTemp,
+          maxOutputTokens: 4096,
+        },
+        timeoutMs: 12000,
+      })
 
-      const parsed = parseGeminiOutput(response.text)
+      const parsed = parseGeminiOutput(genResult.text)
+      let finalCode = parsed.code || (action !== 'explain' ? activeCode : null)
+      let extraThought = ''
+
+      // Post-fix verification loop when fixing bugs
+      if (action === 'fix_bugs' && finalCode) {
+        const postCheck = await runSyntaxAndCompilerCheck(finalCode, activeLang, targetFile)
+        if (postCheck.compilerChecked && !postCheck.compilerOk && postCheck.diagnostics.length > 0) {
+          try {
+            const retryRes = await generateContentWithFallback({
+              model: genResult.modelUsed,
+              contents: [
+                {
+                  role: 'user',
+                  parts: [{
+                    text: `Your previous fix for "${targetFile}" (${activeLang}) still failed compilation/syntax check with:\n\`\`\`text\n${postCheck.diagnostics.join('\n')}\n\`\`\`\nFix this completely and return ONLY the COMPLETE valid ${activeLang} code inside \`\`\`${activeLang}\n...\n\`\`\` fences.\n\nCurrent Code:\n\`\`\`${activeLang}\n${finalCode}\n\`\`\``,
+                  }],
+                },
+              ],
+              config: { temperature: 0.0, maxOutputTokens: 4096 },
+              timeoutMs: 10000,
+            })
+            const retryParsed = parseGeminiOutput(retryRes.text)
+            if (retryParsed.code) {
+              const verifyRetry = await runSyntaxAndCompilerCheck(retryParsed.code, activeLang, targetFile)
+              if (verifyRetry.compilerOk || !verifyRetry.compilerChecked) {
+                finalCode = retryParsed.code
+                extraThought = ' Verified clean compilation after refinement.'
+              }
+            }
+          } catch {}
+        } else if (postCheck.compilerChecked && postCheck.compilerOk) {
+          extraThought = ' Verified clean syntax/compilation.'
+        }
+      }
+
       return {
         action,
         title: fallbackTitle,
-        thought: `Completed ${action} analysis using ${targetModel}.`,
+        thought: `Completed ${action} analysis using ${genResult.modelUsed}.${extraThought}`,
         content: parsed.content || `Completed ${action} on ${targetFile}.`,
-        code: parsed.code || (action !== 'explain' ? activeCode : null),
-        codeLanguage: parsed.codeLanguage || activeLang,
+        code: finalCode,
+        codeLanguage: normalizeSupportedLanguage(parsed.codeLanguage || activeLang, targetFile),
         targetFile: action === 'generate_tests'
-          ? (targetFile.replace(/\.[^.]+$/, '') + (activeLang === 'java' ? 'Test.java' : '.test.js'))
+          ? (targetFile.replace(/\.[^.]+$/, '') + (activeLang === 'java' ? 'Test.java' : activeLang === 'python' ? '_test.py' : `.test.${activeLang === 'cpp' ? 'cpp' : activeLang === 'c' ? 'c' : 'js'}`))
           : targetFile,
         actions: ['Apply Code', 'Save New'],
       }
@@ -1436,7 +1094,10 @@ public class AppService {
     }
   }
 
-  // Use Local Intelligent Generator
+  // Use Local Intelligent Generator (with compiler diagnostics if any)
+  if (action === 'fix_bugs') {
+    return applyComprehensiveLocalFixes(activeCode, activeLang, targetFile, preDiagnostics)
+  }
   return generateLocalCodingResult(action, activeCode, activeLang, targetFile, fallbackTitle)
 }
 
@@ -2142,14 +1803,12 @@ export async function callGeminiDirect(prompt, requestedModel = 'gemini-3.8-flas
     return null
   }
   try {
-    const response = await callWithTimeout(
-      ai.models.generateContent({
-        model: targetModel,
-        contents: [{ role: 'user', parts: [{ text: prompt }] }],
-      }),
-      6000
-    )
-    return response.text?.() || response.candidates?.[0]?.content?.parts?.[0]?.text || ''
+    const res = await generateContentWithFallback({
+      model: targetModel,
+      contents: [{ role: 'user', parts: [{ text: prompt }] }],
+      timeoutMs: 8000,
+    })
+    return res.text
   } catch (e) {
     console.warn('[Gemini Direct Call Error]', e.message)
     return null

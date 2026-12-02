@@ -10,7 +10,6 @@ import {
 } from 'lucide-react'
 
 const navItems = [
-  { id: 'repositories', iconName: 'git', label: 'Repositories' },
   { id: 'tasks', iconName: 'task', label: 'Tasks' },
   { id: 'docs', iconName: 'docs', label: 'Documentation' },
 ]

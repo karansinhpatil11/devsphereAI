@@ -4,7 +4,7 @@ import { getOrCreateFile, setCachedFile, detectLanguage, fileCache } from './fil
 const useStore = create((set, get) => ({
   // ── UI State ──────────────────────────────────────────
   activeTab: 'pr',
-  sidebarSection: 'repositories',
+  sidebarSection: 'tasks',
   isSidebarOpen: true,
 
   // ── Repositories & Files ─────────────────────────────

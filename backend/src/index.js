@@ -11,7 +11,11 @@ import cookieParser from 'cookie-parser'
 import session from 'express-session'
 import passport from 'passport'
 import dotenv from 'dotenv'
+const __envDir = path.dirname(fileURLToPath(import.meta.url))
 dotenv.config()
+if (!process.env.GEMINI_API_KEY && !process.env.MONGODB_URI) {
+  dotenv.config({ path: path.resolve(__envDir, '../.env') })
+}
 
 // Load passport strategies (must be after dotenv.config)
 import './config/passport.js'

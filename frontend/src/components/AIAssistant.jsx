@@ -117,22 +117,20 @@ function ChatMessage({ message, onApplyCode }) {
   return (
     <div className={`flex gap-2.5 slide-in ${isUser ? 'flex-row-reverse' : ''}`}>
       <div
-        className={`shrink-0 w-7 h-7 rounded-full flex items-center justify-center text-xs mt-0.5 ${
-          isUser
+        className={`shrink-0 w-7 h-7 rounded-full flex items-center justify-center text-xs mt-0.5 ${isUser
             ? 'bg-ide-accent/20 border border-ide-accent/40 text-ide-accent'
             : 'bg-ide-cyan/20 border border-ide-cyan/40 text-ide-cyan shadow-[0_0_8px_rgba(0,240,181,0.2)]'
-        }`}
+          }`}
       >
         {isUser ? <User size={13} className="text-ide-accent" /> : <Icons8Icon name="bot" size={15} />}
       </div>
 
       <div className={`flex-1 max-w-[88%] flex flex-col gap-1 ${isUser ? 'items-end' : 'items-start'}`}>
         <div
-          className={`rounded-xl px-3 py-2.5 text-xs leading-relaxed ${
-            isUser
+          className={`rounded-xl px-3 py-2.5 text-xs leading-relaxed ${isUser
               ? 'bg-ide-accent/15 border border-ide-accent/35 text-ide-text-bright rounded-tr-sm shadow-[0_2px_10px_rgba(0,255,136,0.1)]'
               : 'bg-ide-panel/95 border border-ide-border rounded-tl-sm text-ide-text-bright shadow-[0_4px_16px_rgba(0,0,0,0.5)]'
-          }`}
+            }`}
         >
           {message.mcpToolUsed && (
             <div className="flex items-center gap-1 mb-1.5 px-2 py-0.5 bg-ide-accent/15 border border-ide-accent/30 rounded text-[9px] text-ide-accent w-fit font-mono">
@@ -149,9 +147,8 @@ function ChatMessage({ message, onApplyCode }) {
             </div>
           )}
           {message.fileAction && (
-            <div className={`flex items-center gap-1 mb-1.5 px-2 py-0.5 rounded text-[9px] w-fit font-mono ${
-              message.fileAction === 'created' ? 'bg-ide-green/15 border border-ide-green/30 text-ide-green' : 'bg-ide-cyan/15 border border-ide-cyan/30 text-ide-cyan'
-            }`}>
+            <div className={`flex items-center gap-1 mb-1.5 px-2 py-0.5 rounded text-[9px] w-fit font-mono ${message.fileAction === 'created' ? 'bg-ide-green/15 border border-ide-green/30 text-ide-green' : 'bg-ide-cyan/15 border border-ide-cyan/30 text-ide-cyan'
+              }`}>
               <span>{message.fileAction === 'created' ? '📄 Created' : '✏️ Modified'}: {message.targetFile}</span>
             </div>
           )}
@@ -218,11 +215,10 @@ function ModelSelector({ model, onChange }) {
                 onChange(m)
                 setOpen(false)
               }}
-              className={`w-full text-left px-3 py-1.5 text-xs transition-colors cursor-pointer ${
-                model === m
+              className={`w-full text-left px-3 py-1.5 text-xs transition-colors cursor-pointer ${model === m
                   ? 'text-ide-accent bg-ide-accent/10 font-medium'
                   : 'text-ide-text hover:bg-ide-border/60 hover:text-ide-text-bright'
-              }`}
+                }`}
             >
               {m}
             </button>
@@ -275,12 +271,10 @@ function detectTaskIntent(prompt, activeFile = null) {
 
   // 5a. Fix Bug Intent (Only Fix Bug option can fix code across all 5 languages)
   if (
-    /\b(?:fix|repair|heal|resolve|patch|solve)\s+(?:all\s+)?(?:the\s+)?(?:bugs?|errors?|flaws?|issues?|syntax\s+errors?|code\s+errors?|code)\b/i.test(lower) ||
-    /^(?:fix|repair|heal|patch)\s+(?:bugs?|code|errors?)$/i.test(lower) ||
-    /\bfix\s+bugs?\b/i.test(lower) ||
-    /^(?:fix|repair)$/i.test(lower) ||
-    /\bdebug\s+and\s+fix\b/i.test(lower) ||
-    /\bfix\s+(?:the\s+)?(?:error|errors|code|issue|issues)\b/i.test(lower) ||
+    /\b(?:fix|repair|heal|resolve|patch|solve|correct|debug)\b/i.test(lower) &&
+    /\b(?:bugs?|errors?|flaws?|issues?|syntax|compile|runtime|logic|code|program|script|c\+\+|cpp|java|python|javascript|c)\b/i.test(lower) ||
+    /^(?:fix|repair|heal|patch|debug)\s*(?:bugs?|code|errors?|it|this)?$/i.test(lower) ||
+    /\bidentify\s+and\s+fix\b/i.test(lower) ||
     /\bplease\s+fix\b/i.test(lower)
   ) {
     return { type: 'bug_fix' }
@@ -300,7 +294,7 @@ function detectTaskIntent(prompt, activeFile = null) {
 
   // 6. Code Modification (Active File)
   const isModifyPrompt = /\b(?:modify|update|edit|change|repair|clean|optimize|improve|rewrite|add\s+(?:a\s+)?(?:function|method|logging|error\s+handling|null\s+checks?))\b/i.test(lower)
-  
+
   // Check if specific file is named
   const explicitFileMatch = p.match(/(?:create|make|write|generate|new|build)?\s*(?:a\s+)?(?:simple\s+)?(?:new\s+)?(?:file\s+)?([a-zA-Z0-9_\-\.]+\.(?:java|py|js|cpp|c))\b/i)
   if (explicitFileMatch && explicitFileMatch[1]) {
@@ -510,7 +504,7 @@ export default function AIAssistant() {
   // Get active file info dynamically from editor
   const getActiveFileInfo = () => {
     // If the active editor has live code in window.__ideActiveCode, prioritize it
-    if (window.__ideActiveCode && window.__ideActiveCode.content) {
+    if (window.__ideActiveCode && typeof window.__ideActiveCode.content === 'string') {
       return {
         name: window.__ideActiveCode.name,
         lang: window.__ideActiveCode.lang || detectLanguage(window.__ideActiveCode.name),
@@ -533,6 +527,41 @@ export default function AIAssistant() {
     return { name: tab, lang: detectLanguage(tab), code: '' }
   }
 
+  // Apply fixed/modified code directly into the active Code Editor
+  const applyFixedCodeToEditor = (newCode, targetFilename, targetLang) => {
+    if (typeof newCode !== 'string' || !newCode.trim()) return null
+    const active = getActiveFileInfo()
+    const resolvedTarget =
+      (targetFilename && targetFilename !== 'welcome' && targetFilename !== 'compiler' ? targetFilename : null) ||
+      (activeEditorTab && activeEditorTab !== 'welcome' && activeEditorTab !== 'compiler' ? activeEditorTab : null) ||
+      active.name ||
+      'Main.java'
+
+    if (fileCache[resolvedTarget]) {
+      fileCache[resolvedTarget].content = newCode
+      if (targetLang) fileCache[resolvedTarget].lang = targetLang
+    }
+    const base = resolvedTarget.replace(/\.[^.]+$/, '')
+    if (fileCache[base]) {
+      fileCache[base].content = newCode
+      if (targetLang) fileCache[base].lang = targetLang
+    }
+
+    if (window.__ideSetEditorCode) {
+      window.__ideSetEditorCode(newCode, resolvedTarget, targetLang)
+    }
+    window.dispatchEvent(
+      new CustomEvent('ide-code-updated', {
+        detail: { code: newCode, filename: resolvedTarget, lang: targetLang },
+      })
+    )
+    updateFile(resolvedTarget, newCode, 'ai')
+    if (activeEditorTab === 'welcome' || !activeEditorTab) {
+      openFile(resolvedTarget)
+    }
+    return resolvedTarget
+  }
+
   // ── 1. AI Coding Assistant Actions (Explain, Fix, Refactor, Tests) ─
   const handleCodingAction = async (action, promptText = '') => {
     setIsCodingLoading(true)
@@ -547,7 +576,7 @@ export default function AIAssistant() {
 
     let displayPrompt = ''
     if (action === 'explain') displayPrompt = `Explain the active ${activeFile.name} code in detail.`
-    else if (action === 'fix_bugs') displayPrompt = `Find and fix all bugs in ${activeFile.name}.`
+    else if (action === 'fix_bugs') displayPrompt = `Identify and fix all errors in ${activeFile.name}.`
     else if (action === 'refactor') displayPrompt = `Refactor ${activeFile.name} with clean architecture and best practices.`
     else if (action === 'generate_tests') displayPrompt = `Generate unit test suite for ${activeFile.name}.`
 
@@ -565,6 +594,16 @@ export default function AIAssistant() {
       const targetFile = res.data.targetFile || (action === 'generate_tests'
         ? `${activeFile.name.replace(/\.[^.]+$/, '')}${activeFile.lang === 'java' ? 'Test.java' : '.test.js'}`
         : activeFile.name)
+
+      let appliedToEditor = false
+      if (action === 'fix_bugs' && res.data.code) {
+        const appliedTarget = applyFixedCodeToEditor(
+          res.data.code,
+          targetFile,
+          res.data.codeLanguage || activeFile.lang
+        )
+        appliedToEditor = !!appliedTarget
+      }
 
       if (action === 'generate_tests' && res.data.code) {
         try {
@@ -587,6 +626,7 @@ export default function AIAssistant() {
         code: res.data.code,
         codeLanguage: res.data.codeLanguage || activeFile.lang,
         targetFile,
+        appliedToEditor,
         actions: ['Apply Code'],
       })
     } catch (err) {
@@ -1028,7 +1068,7 @@ export default function AIAssistant() {
         return
       }
 
-      // 7b. FIX BUG TASK (Fixes all 5 languages: C, C++, Java, Python, JavaScript)
+      // 7b. FIX BUG TASK (Fixes all 5 languages: C, C++, Java, Python, JavaScript directly into Code Editor)
       if (taskIntent.type === 'bug_fix') {
         const fixRes = await codingAssist({
           action: 'fix_bugs',
@@ -1040,14 +1080,19 @@ export default function AIAssistant() {
           temperature: aiTemperature,
         })
         const fixData = fixRes.data || {}
+        const fixedLang = fixData.codeLanguage || activeFile.lang
+        const appliedTarget = fixData.code
+          ? applyFixedCodeToEditor(fixData.code, fixData.targetFile || activeFile.name, fixedLang)
+          : null
 
         addChatMessage({
           role: 'assistant',
-          thought: `Analyzed and generated verified bug fixes for ${activeFile.name} (${activeFile.lang?.toUpperCase()}).`,
-          content: `⚡ **Fix Bug: \`${activeFile.name}\` (${activeFile.lang?.toUpperCase()})**\n\n${fixData.content || 'Resolved all bugs, edge cases, and runtime issues in the code.'}\n\n👇 **Click '⚡ Apply Fix to Editor' below to update your active code:**`,
+          thought: `Analyzed and fixed errors in ${activeFile.name} (${fixedLang?.toUpperCase()}).`,
+          content: `⚡ **Fix Bug: \`${appliedTarget || activeFile.name}\` (${fixedLang?.toUpperCase()})**\n\n${appliedTarget ? `✅ **Fixed code automatically applied into the Code Editor (\`${appliedTarget}\`).**\n\n` : ''}${fixData.content || 'Resolved all bugs, edge cases, and runtime issues in the code.'}`,
           code: fixData.code,
-          codeLanguage: fixData.codeLanguage || activeFile.lang,
-          targetFile: activeFile.name,
+          codeLanguage: fixedLang,
+          fileAction: appliedTarget ? 'modified' : undefined,
+          targetFile: appliedTarget || activeFile.name,
         })
         return
       }
@@ -1464,18 +1509,16 @@ export default function AIAssistant() {
         <div className="flex items-center px-2 pb-1 gap-1 text-[11px] font-medium overflow-x-auto select-none border-t border-ide-border/40 pt-1">
           <button
             onClick={() => setActiveMode('chat')}
-            className={`px-2 py-1 rounded-md transition-all cursor-pointer shrink-0 flex items-center gap-1 ${
-              activeMode === 'chat' ? 'bg-ide-accent text-black font-bold shadow-[0_0_10px_rgba(0,255,136,0.35)]' : 'text-ide-text/70 hover:text-ide-text-bright hover:bg-ide-panel'
-            }`}
+            className={`px-2 py-1 rounded-md transition-all cursor-pointer shrink-0 flex items-center gap-1 ${activeMode === 'chat' ? 'bg-ide-accent text-black font-bold shadow-[0_0_10px_rgba(0,255,136,0.35)]' : 'text-ide-text/70 hover:text-ide-text-bright hover:bg-ide-panel'
+              }`}
           >
             <MessageSquare size={11} />
             <span>Chat</span>
           </button>
           <button
             onClick={() => setActiveMode('coding')}
-            className={`px-2 py-1 rounded-md transition-all cursor-pointer shrink-0 flex items-center gap-1 ${
-              activeMode === 'coding' ? 'bg-ide-accent text-black font-bold shadow-[0_0_10px_rgba(0,255,136,0.35)]' : 'text-ide-text/70 hover:text-ide-text-bright hover:bg-ide-panel'
-            }`}
+            className={`px-2 py-1 rounded-md transition-all cursor-pointer shrink-0 flex items-center gap-1 ${activeMode === 'coding' ? 'bg-ide-accent text-black font-bold shadow-[0_0_10px_rgba(0,255,136,0.35)]' : 'text-ide-text/70 hover:text-ide-text-bright hover:bg-ide-panel'
+              }`}
           >
             <Zap size={11} />
             <span>Coding</span>
@@ -1485,18 +1528,16 @@ export default function AIAssistant() {
               setActiveMode('bugs')
               if (!bugScanResult) handleRunBugScan()
             }}
-            className={`px-2 py-1 rounded-md transition-all cursor-pointer shrink-0 flex items-center gap-1 ${
-              activeMode === 'bugs' ? 'bg-ide-red text-white font-bold shadow-[0_0_10px_rgba(255,51,102,0.35)]' : 'text-ide-text/70 hover:text-ide-text-bright hover:bg-ide-panel'
-            }`}
+            className={`px-2 py-1 rounded-md transition-all cursor-pointer shrink-0 flex items-center gap-1 ${activeMode === 'bugs' ? 'bg-ide-red text-white font-bold shadow-[0_0_10px_rgba(255,51,102,0.35)]' : 'text-ide-text/70 hover:text-ide-text-bright hover:bg-ide-panel'
+              }`}
           >
             <ShieldAlert size={11} />
             <span>Bugs</span>
           </button>
           <button
             onClick={() => setActiveMode('docs')}
-            className={`px-2 py-1 rounded-md transition-all cursor-pointer shrink-0 flex items-center gap-1 ${
-              activeMode === 'docs' ? 'bg-ide-cyan text-black font-bold shadow-[0_0_10px_rgba(0,240,181,0.35)]' : 'text-ide-text/70 hover:text-ide-text-bright hover:bg-ide-panel'
-            }`}
+            className={`px-2 py-1 rounded-md transition-all cursor-pointer shrink-0 flex items-center gap-1 ${activeMode === 'docs' ? 'bg-ide-cyan text-black font-bold shadow-[0_0_10px_rgba(0,240,181,0.35)]' : 'text-ide-text/70 hover:text-ide-text-bright hover:bg-ide-panel'
+              }`}
           >
             <BookOpen size={11} />
             <span>Docs</span>
@@ -1506,9 +1547,8 @@ export default function AIAssistant() {
               setActiveMode('github')
               if (!repoInsights) fetchInsights()
             }}
-            className={`px-2 py-1 rounded-md transition-all cursor-pointer shrink-0 flex items-center gap-1 ${
-              activeMode === 'github' ? 'bg-ide-cyan text-black font-bold shadow-[0_0_10px_rgba(0,240,181,0.35)]' : 'text-ide-text/70 hover:text-ide-text-bright hover:bg-ide-panel'
-            }`}
+            className={`px-2 py-1 rounded-md transition-all cursor-pointer shrink-0 flex items-center gap-1 ${activeMode === 'github' ? 'bg-ide-cyan text-black font-bold shadow-[0_0_10px_rgba(0,240,181,0.35)]' : 'text-ide-text/70 hover:text-ide-text-bright hover:bg-ide-panel'
+              }`}
           >
             <GitPullRequest size={11} />
             <span>GitHub</span>
@@ -1587,6 +1627,13 @@ export default function AIAssistant() {
                     </div>
                   )}
 
+                  {codingResult.appliedToEditor && (
+                    <div className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-emerald-500/15 border border-emerald-500/35 text-emerald-300 text-[11px] font-semibold">
+                      <CheckCircle2 size={13} className="shrink-0" />
+                      <span>Fixed directly in Code Editor ({codingResult.targetFile || activeFile.name})</span>
+                    </div>
+                  )}
+
                   <div className="text-xs text-ide-text-bright leading-relaxed whitespace-pre-wrap">
                     {codingResult.content}
                   </div>
@@ -1617,16 +1664,12 @@ export default function AIAssistant() {
                         ) : (
                           <button
                             onClick={() => {
-                              const target = codingResult.targetFile || activeEditorTab || activeFile.name || 'Main.java'
-                              if (window.__ideSetEditorCode) {
-                                window.__ideSetEditorCode(codingResult.code, target)
-                              }
-                              window.dispatchEvent(
-                                new CustomEvent('ide-code-updated', {
-                                  detail: { code: codingResult.code, filename: target },
-                                })
+                              const target = applyFixedCodeToEditor(
+                                codingResult.code,
+                                codingResult.targetFile || activeEditorTab || activeFile.name || 'Main.java',
+                                codingResult.codeLanguage || activeFile.lang
                               )
-                              updateFile(target, codingResult.code, 'ai')
+                              setCodingResult((prev) => (prev ? { ...prev, appliedToEditor: true } : prev))
                               addChatMessage({
                                 role: 'assistant',
                                 content: `⚡ **Bug Fix Applied!** Applied ${codingResult.action === 'fix_bugs' ? 'bug fixes' : 'refactored code'} to \`${target}\` in the code editor.`,
@@ -1634,9 +1677,9 @@ export default function AIAssistant() {
                                 targetFile: target,
                               })
                             }}
-                            className="flex-1 py-1.5 bg-ide-accent hover:bg-ide-accent-hover text-white rounded-lg text-xs font-semibold transition-colors cursor-pointer flex items-center justify-center gap-1"
+                            className="flex-1 py-1.5 bg-ide-accent hover:bg-ide-accent-hover text-black rounded-lg text-xs font-semibold transition-colors cursor-pointer flex items-center justify-center gap-1"
                           >
-                            <Pencil size={10} /> Apply Fix to {codingResult.targetFile || activeFile.name}
+                            <Pencil size={10} /> {codingResult.appliedToEditor ? `Re-apply to ${codingResult.targetFile || activeFile.name}` : `Apply Fix to ${codingResult.targetFile || activeFile.name}`}
                           </button>
                         )}
                         <button
@@ -1742,11 +1785,10 @@ export default function AIAssistant() {
                     <div className="text-lg font-bold text-ide-text-bright">{bugScanResult.healthScore} / 100</div>
                   </div>
                   <div
-                    className={`px-2.5 py-1 rounded-full text-xs font-bold ${
-                      bugScanResult.healthScore >= 80
+                    className={`px-2.5 py-1 rounded-full text-xs font-bold ${bugScanResult.healthScore >= 80
                         ? 'bg-ide-green/20 text-ide-green'
                         : 'bg-ide-red/20 text-ide-red'
-                    }`}
+                      }`}
                   >
                     {bugScanResult.healthScore >= 80 ? 'Grade A' : 'Action Required'}
                   </div>
@@ -2225,11 +2267,10 @@ export default function AIAssistant() {
           <button
             onClick={handleSend}
             disabled={!chatInput.trim() || isAiTyping || isCodingLoading}
-            className={`shrink-0 w-7 h-7 rounded-lg flex items-center justify-center transition-all cursor-pointer ${
-              chatInput.trim() && !isAiTyping && !isCodingLoading
+            className={`shrink-0 w-7 h-7 rounded-lg flex items-center justify-center transition-all cursor-pointer ${chatInput.trim() && !isAiTyping && !isCodingLoading
                 ? 'bg-ide-accent hover:bg-ide-accent-hover text-black shadow-[0_0_10px_rgba(0,255,136,0.4)]'
                 : 'bg-ide-panel border border-ide-border text-ide-text/40 cursor-not-allowed'
-            }`}
+              }`}
           >
             <Send size={13} />
           </button>
