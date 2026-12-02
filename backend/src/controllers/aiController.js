@@ -103,7 +103,7 @@ export async function generatePR(req, res) {
  */
 export async function handleCodingAssist(req, res) {
   try {
-    const { action, targetLanguage, prompt, model, temperature } = req.body
+    const { action, targetLanguage, prompt, model, temperature, compilerError } = req.body
     if (!action) return res.status(400).json({ error: 'action is required' })
 
     const code = req.body.code || req.body.activeCode || ''
@@ -122,6 +122,7 @@ export async function handleCodingAssist(req, res) {
       user,
       temperature,
       filename,
+      compilerError,
     })
 
     return res.json(result)

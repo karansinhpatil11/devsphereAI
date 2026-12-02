@@ -232,16 +232,31 @@ export default function CodeEditor({ tabId }) {
         language: resolvedLang,
         code,
       })
+      if (res.data && !res.data.success && (res.data.stderr || res.data.stdout)) {
+        window.__ideLastCompilerError = {
+          filename: currentFile.name,
+          lang: resolvedLang,
+          error: res.data.stderr || res.data.stdout,
+        }
+      } else {
+        window.__ideLastCompilerError = null
+      }
       if (window.__ideSetCompilerOutput) {
         window.__ideSetCompilerOutput(res.data)
       }
     } catch (err) {
+      const errText = err.response?.data?.details || err.response?.data?.error || err.message
+      window.__ideLastCompilerError = {
+        filename: currentFile.name,
+        lang: currentFile.lang || detectLanguage(currentFile.name) || 'c',
+        error: errText,
+      }
       if (window.__ideSetCompilerOutput) {
         window.__ideSetCompilerOutput({
           success: false,
           status: 'RUNTIME_ERROR',
           stdout: '',
-          stderr: err.response?.data?.details || err.response?.data?.error || err.message,
+          stderr: errText,
           exitCode: 1,
           executionTimeMs: 0,
         })

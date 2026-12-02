@@ -1,4 +1,5 @@
 import { execFile } from 'child_process'
+import axios from 'axios'
 import fs from 'fs'
 import os from 'os'
 import path from 'path'
@@ -69,11 +70,41 @@ function runExec(cmd, args, options = {}) {
   })
 }
 
+async function runJudge0CompileCheck(lang, code) {
+  const judge0Map = {
+    javascript: 63,
+    python: 71,
+    java: 62,
+    c: 50,
+    cpp: 54,
+  }
+  const langId = judge0Map[lang]
+  if (!langId) return null
+
+  try {
+    const res = await axios.post(
+      'https://ce.judge0.com/submissions?base64_encoded=false&wait=true',
+      { language_id: langId, source_code: code, stdin: '' },
+      { timeout: 4500 }
+    )
+    const data = res.data || {}
+    const statusId = data.status?.id
+    const errOut = (data.compile_output || data.stderr || '').trim()
+    return {
+      compilerChecked: true,
+      compilerOk: statusId === 3 && !errOut,
+      output: errOut,
+    }
+  } catch {
+    return null
+  }
+}
+
 /**
  * Run fast native syntax/compiler diagnostics when local toolchains exist,
- * plus static structural checks for all 5 languages.
+ * with Judge0 sandbox fallback so compiler errors are always identified accurately.
  */
-export async function runSyntaxAndCompilerCheck(code = '', language = '', filename = '') {
+export async function runSyntaxAndCompilerCheck(code = '', language = '', filename = '', allowRemoteSandbox = true) {
   const lang = normalizeSupportedLanguage(language, filename)
   const diagnostics = []
   let compilerChecked = false
@@ -96,7 +127,7 @@ export async function runSyntaxAndCompilerCheck(code = '', language = '', filena
       const tmpFile = path.join(tmpRoot, `devsphere_chk_${Date.now()}_${Math.random().toString(36).slice(2)}${ext}`)
       fs.writeFileSync(tmpFile, code, 'utf8')
       const res = await runExec(process.execPath || 'node', ['--check', tmpFile], { timeout: 2500 })
-      try { fs.unlinkSync(tmpFile) } catch {}
+      try { fs.unlinkSync(tmpFile) } catch { }
       if (res.available) {
         compilerChecked = true
         compilerOk = res.ok
@@ -114,7 +145,7 @@ export async function runSyntaxAndCompilerCheck(code = '', language = '', filena
       const tmpFile = path.join(tmpDir, targetName)
       fs.writeFileSync(tmpFile, code, 'utf8')
       const res = await runExec('javac', ['-Xlint:none', tmpFile], { timeout: 4000, cwd: tmpDir })
-      try { fs.rmSync(tmpDir, { recursive: true, force: true }) } catch {}
+      try { fs.rmSync(tmpDir, { recursive: true, force: true }) } catch { }
       if (res.available) {
         compilerChecked = true
         compilerOk = res.ok
@@ -131,7 +162,7 @@ export async function runSyntaxAndCompilerCheck(code = '', language = '', filena
       if (!res.available) {
         res = await runExec('python', ['-c', pyScript, tmpFile], { timeout: 2500 })
       }
-      try { fs.unlinkSync(tmpFile) } catch {}
+      try { fs.unlinkSync(tmpFile) } catch { }
       if (res.available && !res.output.includes('Python was not found')) {
         compilerChecked = true
         compilerOk = res.ok
@@ -146,7 +177,7 @@ export async function runSyntaxAndCompilerCheck(code = '', language = '', filena
       const tmpFile = path.join(tmpRoot, `devsphere_cchk_${Date.now()}_${Math.random().toString(36).slice(2)}${ext}`)
       fs.writeFileSync(tmpFile, code, 'utf8')
       const res = await runExec(compiler, [...args, tmpFile], { timeout: 3000 })
-      try { fs.unlinkSync(tmpFile) } catch {}
+      try { fs.unlinkSync(tmpFile) } catch { }
       if (res.available) {
         compilerChecked = true
         compilerOk = res.ok
@@ -154,6 +185,16 @@ export async function runSyntaxAndCompilerCheck(code = '', language = '', filena
           const cleaned = res.output.replace(new RegExp(tmpFile.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'g'), filename || `main${ext}`)
           diagnostics.push(cleaned)
         }
+      }
+    }
+
+    // Remote sandbox fallback if local compiler isn't installed (e.g. Render Linux container or Windows without gcc/python)
+    if (!compilerChecked && allowRemoteSandbox) {
+      const remoteRes = await runJudge0CompileCheck(lang, code)
+      if (remoteRes) {
+        compilerChecked = remoteRes.compilerChecked
+        compilerOk = remoteRes.compilerOk
+        if (remoteRes.output) diagnostics.push(remoteRes.output)
       }
     }
   } catch {
@@ -168,6 +209,34 @@ export async function runSyntaxAndCompilerCheck(code = '', language = '', filena
   }
 }
 
+function fixUnclosedStringOnLine(line, explanationPoints, lineNum) {
+  // Check double quotes outside single quotes
+  let inSingle = false
+  let inDouble = false
+  let escaped = false
+  for (let i = 0; i < line.length; i++) {
+    const ch = line[i]
+    if (escaped) {
+      escaped = false
+      continue
+    }
+    if (ch === '\\') {
+      escaped = true
+      continue
+    }
+    if (ch === "'" && !inDouble) inSingle = !inSingle
+    else if (ch === '"' && !inSingle) inDouble = !inDouble
+  }
+  if (inDouble) {
+    explanationPoints.push(`**Unclosed String Literal (Line ${lineNum})**: Closed unterminated \`"\` string literal.`)
+    if (/;\s*$/.test(line)) {
+      return line.replace(/;\s*$/, '");').replace(/\)\s*\);$/, ');')
+    }
+    return line + '"'
+  }
+  return line
+}
+
 function balanceDelimiters(code, explanationPoints) {
   let fixed = code
   const pairs = [
@@ -176,7 +245,6 @@ function balanceDelimiters(code, explanationPoints) {
     ['{', '}', 'curly braces'],
   ]
 
-  // Strip string literals & comments for accurate counting
   const stripped = fixed
     .replace(/\/\*[\s\S]*?\*\//g, '')
     .replace(/\/\/.*$/gm, '')
@@ -217,13 +285,14 @@ function balanceDelimiters(code, explanationPoints) {
 
 /**
  * Comprehensive deterministic multi-language bug fixer for offline / fallback use.
- * Handles C, C++, Java, Python, and JavaScript syntax, headers, typos, and runtime bugs.
+ * Handles C, C++, Java, Python, and JavaScript syntax, missing method names, headers, typos, and runtime bugs.
  */
 export function applyComprehensiveLocalFixes(code = '', language = '', targetFile = '', diagnostics = []) {
   const lang = normalizeSupportedLanguage(language, targetFile)
   let fixedCode = code || ''
   const explanationPoints = []
   const classes = [...fixedCode.matchAll(/(?:abstract\s+)?(?:public\s+)?(?:class|interface|record|enum)\s+(\w+)/g)].map((m) => m[1])
+  const diagText = (diagnostics || []).join('\n')
 
   // Close unclosed block comment if C/C++/Java/JS
   if (lang !== 'python') {
@@ -235,13 +304,34 @@ export function applyComprehensiveLocalFixes(code = '', language = '', targetFil
     }
   }
 
+  // Diagnostic-driven line semicolon insertion (from gcc / g++ / javac / Judge0)
+  if (lang !== 'python' && diagText) {
+    const semiMatches = [...diagText.matchAll(/(?:\.java|\.c|\.cpp):(\d+):(?:\d+:)?\s*error:\s*(?:';' expected|expected ';' before)/gi)]
+    if (semiMatches.length > 0) {
+      const lines = fixedCode.split('\n')
+      for (const m of semiMatches) {
+        const lineIdx = parseInt(m[1], 10) - 1
+        // gcc often reports expected ';' on the NEXT line, check current or previous non-empty line
+        const targetIdx =
+          lineIdx >= 0 && lines[lineIdx] && !lines[lineIdx].trim().endsWith(';') && !lines[lineIdx].trim().endsWith('{') && !lines[lineIdx].trim().endsWith('}')
+            ? lineIdx
+            : lineIdx - 1
+        if (targetIdx >= 0 && lines[targetIdx] && !lines[targetIdx].trim().endsWith(';')) {
+          lines[targetIdx] = lines[targetIdx] + ';'
+          explanationPoints.push(`**Missing Semicolon (Line ${targetIdx + 1})**: Added trailing \`;\` reported by compiler.`)
+        }
+      }
+      fixedCode = lines.join('\n')
+    }
+  }
+
   if (lang === 'c') {
-    // Keyword & function typos
     const cTypos = [
-      [/\b(?:pirntf|pritnf|prinf|printff)\s*\(/g, 'printf(', 'Corrected misspelled `printf` call.'],
+      [/\b(?:pirntf|pritnf|prinf|printff|prntf)\s*\(/g, 'printf(', 'Corrected misspelled `printf` call.'],
       [/\b(?:scnaf|sacnf|scanff)\s*\(/g, 'scanf(', 'Corrected misspelled `scanf` call.'],
       [/\b(?:retrun|retun|reutrn)\b/g, 'return', 'Corrected misspelled `return` keyword.'],
       [/^(\s*)#\s*(?:inlcude|includ|incldue)\b/gm, '$1#include', 'Corrected `#include` preprocessor directive typo.'],
+      [/^(\s*)#include\s+(stdio\.h|stdlib\.h|string\.h|stdbool\.h|math\.h|ctype\.h)\b/gm, '$1#include <$2>', 'Added missing `<...>` brackets around C header include.'],
       [/\bvoid\s+main\s*\(/gi, 'int main(', 'Standardized `void main()` to ISO C `int main()`.'],
     ]
     for (const [regex, repl, msg] of cTypos) {
@@ -251,7 +341,6 @@ export function applyComprehensiveLocalFixes(code = '', language = '', targetFil
       }
     }
 
-    // Missing standard headers
     if ((/\b(printf|scanf|puts|getchar|putchar|fgets|FILE)\b/.test(fixedCode)) && !fixedCode.includes('<stdio.h>')) {
       fixedCode = '#include <stdio.h>\n' + fixedCode
       explanationPoints.push('**Missing Header**: Added `#include <stdio.h>` for standard I/O.')
@@ -273,22 +362,20 @@ export function applyComprehensiveLocalFixes(code = '', language = '', targetFil
       explanationPoints.push('**Missing Header**: Added `#include <math.h>` for math functions.')
     }
 
-    // scanf missing & on scalar format specifiers
     if (/scanf\s*\(\s*"[^"]*%[diufFeEgGxXoOc][^"]*"\s*,\s*([a-zA-Z_]\w*)\s*\)/.test(fixedCode)) {
       fixedCode = fixedCode.replace(/scanf\s*\(\s*("[^"]*%[diufFeEgGxXoOc][^"]*")\s*,\s*([a-zA-Z_]\w*)\s*\)/g, 'scanf($1, &$2)')
       explanationPoints.push('**Memory Safety (`scanf`)**: Added missing `&` address-of operator in `scanf`.')
     }
 
-    // Accidental assignment in if(x = y)
     if (/if\s*\(\s*([a-zA-Z_]\w*)\s*=\s*([^=;\n)]+)\)/.test(fixedCode)) {
       fixedCode = fixedCode.replace(/if\s*\(\s*([a-zA-Z_]\w*)\s*=\s*([^=;\n)]+)\)/g, 'if ($1 == $2)')
       explanationPoints.push('**Conditional Logic**: Replaced accidental assignment `=` with equality `==` in `if`.')
     }
 
-    // Missing semicolons
     const cLines = fixedCode.split('\n')
     const newCLines = cLines.map((line, idx) => {
-      const trimmed = line.trim()
+      let cur = line.trim().startsWith('//') || line.trim().startsWith('#') ? line : fixUnclosedStringOnLine(line, explanationPoints, idx + 1)
+      const trimmed = cur.trim()
       if (
         trimmed.length > 0 &&
         !trimmed.startsWith('//') &&
@@ -302,16 +389,16 @@ export function applyComprehensiveLocalFixes(code = '', language = '', targetFil
         !trimmed.endsWith(',') &&
         !trimmed.endsWith('\\') &&
         !/^(if|else|for|while|switch|case|default|do)\b/.test(trimmed) &&
-        !/^\s*(?:static\s+|const\s+|inline\s+)*(?:int|void|char|float|double|long|short|unsigned|bool)\s+[a-zA-Z_]\w*\s*\([^;]*$/.test(line) &&
+        !/^\s*(?:static\s+|const\s+|inline\s+)*(?:int|void|char|float|double|long|short|unsigned|bool)\s+[a-zA-Z_]\w*\s*\([^;]*$/.test(cur) &&
         (/^(?:printf|scanf|puts|getchar|free|exit)\s*\(/.test(trimmed) ||
           /^(?:return|break|continue)\b/.test(trimmed) ||
           /^[a-zA-Z_]\w*(?:\[[^\]]+\])?\s*(?:[+\-*/]?=|\+\+|--)/.test(trimmed) ||
           /^(?:int|float|double|char|long|short|bool)\s+[a-zA-Z_]/.test(trimmed))
       ) {
         explanationPoints.push(`**Missing Semicolon (Line ${idx + 1})**: Added trailing \`;\`.`)
-        return line + ';'
+        return cur + ';'
       }
-      return line
+      return cur
     })
     fixedCode = newCLines.join('\n')
 
@@ -330,8 +417,10 @@ export function applyComprehensiveLocalFixes(code = '', language = '', targetFil
       [/\b(?:enld|endline)\b/g, 'endl', 'Corrected misspelled `endl` manipulator.'],
       [/\b(?:retrun|retun|reutrn)\b/g, 'return', 'Corrected misspelled `return` keyword.'],
       [/^(\s*)#\s*(?:inlcude|includ|incldue)\b/gm, '$1#include', 'Corrected `#include` directive typo.'],
-      [/\bcout\s*>>/g, 'cout <<', 'Fixed reversed stream insertion operator (`cout >>` -> `cout <<`).'],
-      [/\bcin\s*<</g, 'cin >>', 'Fixed reversed stream extraction operator (`cin <<` -> `cin >>`).'],
+      [/^(\s*)#include\s+(iostream|vector|string|algorithm|cmath|map|set)\b/gm, '$1#include <$2>', 'Added missing `<...>` brackets around C++ header include.'],
+      [/\b(?:std::)?cout\s*>>/g, (m) => m.replace('>>', '<<'), 'Fixed reversed stream insertion operator (`cout >>` -> `cout <<`).'],
+      [/\b(?:std::)?cin\s*<</g, (m) => m.replace('<<', '>>'), 'Fixed reversed stream extraction operator (`cin <<` -> `cin >>`).'],
+      [/\bstd::\s*\(/g, 'std::cout << (', 'Restored missing `cout <<` identifier after `std::`.'],
       [/\bvoid\s+main\s*\(/gi, 'int main(', 'Standardized `void main()` to ISO C++ `int main()`.'],
     ]
     for (const [regex, repl, msg] of cppTypos) {
@@ -386,7 +475,8 @@ export function applyComprehensiveLocalFixes(code = '', language = '', targetFil
 
     const cppLines = fixedCode.split('\n')
     const newCppLines = cppLines.map((line, idx) => {
-      const trimmed = line.trim()
+      let cur = line.trim().startsWith('//') || line.trim().startsWith('#') ? line : fixUnclosedStringOnLine(line, explanationPoints, idx + 1)
+      const trimmed = cur.trim()
       if (
         trimmed.length > 0 &&
         !trimmed.startsWith('//') &&
@@ -400,16 +490,16 @@ export function applyComprehensiveLocalFixes(code = '', language = '', targetFil
         !trimmed.endsWith(',') &&
         !trimmed.endsWith('\\') &&
         !/^(if|else|for|while|switch|case|default|do|class|struct|public|private|protected)\b/.test(trimmed) &&
-        !/^\s*(?:static\s+|const\s+|inline\s+|virtual\s+)*(?:int|void|char|float|double|long|short|bool|auto|string)\s+[a-zA-Z_]\w*\s*\([^;]*$/.test(line) &&
+        !/^\s*(?:static\s+|const\s+|inline\s+|virtual\s+)*(?:int|void|char|float|double|long|short|bool|auto|string)\s+[a-zA-Z_]\w*\s*\([^;]*$/.test(cur) &&
         (/^(?:cout|std::cout|cin|std::cin)\s*[<>]/.test(trimmed) ||
           /^(?:return|break|continue)\b/.test(trimmed) ||
           /^[a-zA-Z_]\w*(?:\[[^\]]+\])?\s*(?:[+\-*/]?=|\+\+|--)/.test(trimmed) ||
           /^(?:int|float|double|char|long|short|bool|string|auto|vector|map|set)\b/.test(trimmed))
       ) {
         explanationPoints.push(`**Missing Semicolon (Line ${idx + 1})**: Added trailing \`;\`.`)
-        return line + ';'
+        return cur + ';'
       }
-      return line
+      return cur
     })
     fixedCode = newCppLines.join('\n')
 
@@ -425,18 +515,34 @@ export function applyComprehensiveLocalFixes(code = '', language = '', targetFil
   } else if (lang === 'java') {
     const javaTypos = [
       [/\b(?:Systme|Sytem|Sytsem|Systm)\.out/g, 'System.out', 'Corrected misspelled `System.out`.'],
-      [/\.out\.(?:pritln|printn|prinltn|pirntln)\s*\(/g, '.out.println(', 'Corrected misspelled `println` method.'],
+      [/\bSystem\.out\s*\.\s*\(/g, 'System.out.println(', 'Restored missing `println` method identifier in `System.out.(...)`.'],
+      [/\bSystem\.err\s*\.\s*\(/g, 'System.err.println(', 'Restored missing `println` method identifier in `System.err.(...)`.'],
+      [/\bSystem\.(?:println|print)\s*\(/g, 'System.out.$&'.replace('System.out.System.', 'System.out.'), 'Added missing `.out` stream in `System.println(...)`.'],
+      [/\.out\.(?:pritln|printn|prinltn|pirntln|prntln|printl)\s*\(/g, '.out.println(', 'Corrected misspelled `println` method.'],
       [/\b(?:Stirng|Strng|Sring)\b/g, 'String', 'Corrected misspelled `String` class name.'],
       [/\b(?:publci|pubic|pbulic)\b/g, 'public', 'Corrected misspelled `public` keyword.'],
       [/\b(?:staitc|statc|staic)\b/g, 'static', 'Corrected misspelled `static` keyword.'],
       [/\b(?:viod|vod)\b/g, 'void', 'Corrected misspelled `void` keyword.'],
+      [/\b(?:clss|clas)\s+(\w+)/g, 'class $1', 'Corrected misspelled `class` keyword.'],
       [/\b(?:retrun|retun|reutrn)\b/g, 'return', 'Corrected misspelled `return` keyword.'],
+      [/\b(?:improt|impot)\b/g, 'import', 'Corrected misspelled `import` keyword.'],
+      [/\bvoid\s+mani\s*\(/g, 'void main(', 'Corrected misspelled `main` method name.'],
     ]
     for (const [regex, repl, msg] of javaTypos) {
       if (regex.test(fixedCode)) {
-        fixedCode = fixedCode.replace(regex, repl)
+        if (msg.includes('.out stream')) {
+          fixedCode = fixedCode.replace(/\bSystem\.(println|print)\s*\(/g, 'System.out.$1(')
+        } else {
+          fixedCode = fixedCode.replace(regex, repl)
+        }
         explanationPoints.push(`**Syntax / Typo Fix**: ${msg}`)
       }
+    }
+
+    // Bare println(...) or print(...) without System.out.
+    if (/^\s*(println|print)\s*\(/m.test(fixedCode) && !/\bvoid\s+(?:println|print)\s*\(/.test(fixedCode)) {
+      fixedCode = fixedCode.replace(/^(\s*)(println|print)\s*\(/gm, '$1System.out.$2(')
+      explanationPoints.push('**Missing Output Receiver**: Added `System.out.` before standalone `println`/`print` call.')
     }
 
     if (/(?:public\s+|static\s+|protected\s+|private\s+)*void\s*\(\s*(?:String\s*\[\s*\]|String\s*\.\.\.)/i.test(fixedCode)) {
@@ -466,7 +572,8 @@ export function applyComprehensiveLocalFixes(code = '', language = '', targetFil
 
     const jLines = fixedCode.split('\n')
     const newJLines = jLines.map((line, idx) => {
-      const trimmed = line.trim()
+      let cur = line.trim().startsWith('//') ? line : fixUnclosedStringOnLine(line, explanationPoints, idx + 1)
+      const trimmed = cur.trim()
       if (
         trimmed.length > 0 &&
         !trimmed.startsWith('//') &&
@@ -484,9 +591,9 @@ export function applyComprehensiveLocalFixes(code = '', language = '', targetFil
           /^(?:int|double|float|boolean|char|long|String|var)\s+[a-zA-Z_]\w*\s*=/.test(trimmed))
       ) {
         explanationPoints.push(`**Missing Semicolon (Line ${idx + 1})**: Added trailing \`;\`.`)
-        return line + ';'
+        return cur + ';'
       }
-      return line
+      return cur
     })
     fixedCode = newJLines.join('\n')
 
@@ -504,7 +611,8 @@ export function applyComprehensiveLocalFixes(code = '', language = '', targetFil
     fixedCode = balanceDelimiters(fixedCode, explanationPoints)
   } else if (lang === 'python') {
     const pyTypos = [
-      [/\b(?:pritn|prnit|pirnt|pint)\s*\(/g, 'print(', 'Corrected misspelled `print(` call.'],
+      [/\b(?:pritn|prnit|pirnt|pint|prnt)\s*\(/g, 'print(', 'Corrected misspelled `print(` call.'],
+      [/\b(?:System\.out\.println|console\.log)\s*\(/g, 'print(', 'Converted Java/JS print call to Python `print(`.'],
       [/^(\s*)(?:improt|impot|ipmort)\b/gm, '$1import', 'Corrected misspelled `import` keyword.'],
       [/^(\s*)(?:dfe|deff)\b/gm, '$1def', 'Corrected misspelled `def` keyword.'],
       [/\b(?:retrun|retun|reutrn)\b/g, 'return', 'Corrected misspelled `return` keyword.'],
@@ -538,7 +646,6 @@ export function applyComprehensiveLocalFixes(code = '', language = '', targetFil
       explanationPoints.push('**Comparison Operator**: Replaced `=` with `==` in conditional.')
     }
 
-    // Add missing colons and normalize tabs
     if (fixedCode.includes('\t')) {
       fixedCode = fixedCode.replace(/\t/g, '    ')
       explanationPoints.push('**Indentation**: Normalized tab characters to 4 spaces.')
@@ -547,7 +654,7 @@ export function applyComprehensiveLocalFixes(code = '', language = '', targetFil
     const pyLines = fixedCode.split('\n')
     const repairedPyLines = []
     for (let i = 0; i < pyLines.length; i++) {
-      let line = pyLines[i]
+      let line = pyLines[i].trim().startsWith('#') ? pyLines[i] : fixUnclosedStringOnLine(pyLines[i], explanationPoints, i + 1)
       const trimmed = line.trim()
       if (
         trimmed &&
@@ -559,7 +666,6 @@ export function applyComprehensiveLocalFixes(code = '', language = '', targetFil
         line = line.replace(/\s*$/, ':')
         explanationPoints.push(`**Missing Colon (Line ${i + 1})**: Added required \`:\` at block header.`)
       }
-      // Ensure line immediately following a ':' block header is indented more than header
       if (repairedPyLines.length > 0) {
         const prev = repairedPyLines[repairedPyLines.length - 1]
         const prevTrim = prev.trim()
@@ -576,7 +682,7 @@ export function applyComprehensiveLocalFixes(code = '', language = '', targetFil
     }
     fixedCode = repairedPyLines.join('\n')
 
-    for (const mod of ['math', 'sys', 'os', 'json', 're', 'random']) {
+    for (const mod of ['math', 'sys', 'os', 'json', 're', 'random', 'datetime']) {
       if (new RegExp(`\\b${mod}\\.[a-zA-Z_]`).test(fixedCode) && !new RegExp(`\\b(?:import|from)\\s+${mod}\\b`).test(fixedCode)) {
         fixedCode = `import ${mod}\n` + fixedCode
         explanationPoints.push(`**Missing Import**: Added \`import ${mod}\`.`)
@@ -588,11 +694,14 @@ export function applyComprehensiveLocalFixes(code = '', language = '', targetFil
     // JavaScript
     const jsTypos = [
       [/\b(?:conosle|cosnole|consol|consoel)\./g, 'console.', 'Corrected misspelled `console` identifier.'],
+      [/\bconsole\s*\.\s*\(/g, 'console.log(', 'Restored missing `log` method identifier in `console.(...)`.'],
       [/\b(?:fucntion|functoin|funtion|funciton)\b/g, 'function', 'Corrected misspelled `function` keyword.'],
       [/\b(?:retrun|retun|reutrn)\b/g, 'return', 'Corrected misspelled `return` keyword.'],
       [/\b(?:cosnt|conts|conset)\b/g, 'const', 'Corrected misspelled `const` keyword.'],
       [/\bdocumnt\./g, 'document.', 'Corrected misspelled `document` reference.'],
       [/\.lenght\b/g, '.length', 'Corrected misspelled `.length` property.'],
+      [/\bparsInt\s*\(/g, 'parseInt(', 'Corrected misspelled `parseInt(` call.'],
+      [/\bJSON\.pars\s*\(/g, 'JSON.parse(', 'Corrected misspelled `JSON.parse(` call.'],
     ]
     for (const [regex, repl, msg] of jsTypos) {
       if (regex.test(fixedCode)) {
@@ -618,11 +727,17 @@ export function applyComprehensiveLocalFixes(code = '', language = '', targetFil
         explanationPoints.push('**Top-Level Await**: Wrapped top-level `await` in an async IIFE.')
       }
     }
+
+    fixedCode = fixedCode
+      .split('\n')
+      .map((line, idx) => (line.trim().startsWith('//') ? line : fixUnclosedStringOnLine(line, explanationPoints, idx + 1)))
+      .join('\n')
+
     fixedCode = balanceDelimiters(fixedCode, explanationPoints)
   }
 
-  if (diagnostics.length > 0 && explanationPoints.length === 0) {
-    explanationPoints.push(`**Compiler Diagnostics Audited**: Checked reported compiler diagnostics:\n\`\`\`text\n${diagnostics.join('\n')}\n\`\`\``)
+  if (diagText && explanationPoints.length === 0) {
+    explanationPoints.push(`**Compiler Diagnostics Audited**:\n\`\`\`text\n${diagText}\n\`\`\``)
   }
 
   if (explanationPoints.length === 0) {

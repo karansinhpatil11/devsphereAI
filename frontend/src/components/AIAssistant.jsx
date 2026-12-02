@@ -581,12 +581,17 @@ export default function AIAssistant() {
     else if (action === 'generate_tests') displayPrompt = `Generate unit test suite for ${activeFile.name}.`
 
     try {
+      const lastErr = window.__ideLastCompilerError
+      const matchingCompilerError =
+        action === 'fix_bugs' && lastErr && lastErr.filename === activeFile.name ? lastErr.error : ''
+
       const res = await codingAssist({
         action,
         code: activeFile.code,
         language: activeFile.lang,
         filename: activeFile.name,
         prompt: promptText || displayPrompt,
+        compilerError: matchingCompilerError,
         model: localModel,
         temperature: aiTemperature,
       })
@@ -1070,12 +1075,15 @@ export default function AIAssistant() {
 
       // 7b. FIX BUG TASK (Fixes all 5 languages: C, C++, Java, Python, JavaScript directly into Code Editor)
       if (taskIntent.type === 'bug_fix') {
+        const lastErr = window.__ideLastCompilerError
+        const matchingCompilerError = lastErr && lastErr.filename === activeFile.name ? lastErr.error : ''
         const fixRes = await codingAssist({
           action: 'fix_bugs',
           code: activeFile.code,
           language: activeFile.lang,
           filename: activeFile.name,
           prompt: message,
+          compilerError: matchingCompilerError,
           model: localModel,
           temperature: aiTemperature,
         })

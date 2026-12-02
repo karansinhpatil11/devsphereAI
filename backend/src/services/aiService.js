@@ -121,13 +121,14 @@ async function generateContentWithFallback({ model, contents, config = {}, timeo
         })
       }
 
+      const perModelTimeout = candidateModel === 'gemini-3.8-flash' ? Math.min(timeoutMs, 3500) : timeoutMs
       const response = await callWithTimeout(
         ai.models.generateContent({
           model: candidateModel,
           contents: reqContents,
           config: reqConfig,
         }),
-        timeoutMs
+        perModelTimeout
       )
 
       const text = extractResponseText(response)
@@ -518,14 +519,14 @@ function parseGeminiOutput(raw) {
   try {
     const direct = JSON.parse(raw)
     if (direct && (direct.content || direct.code)) return direct
-  } catch {}
+  } catch { }
 
   const jsonMatch = raw.match(/```(?:json)?\s*\r?\n([\s\S]*?)\s*```/)
   if (jsonMatch) {
     try {
       const parsed = JSON.parse(jsonMatch[1])
       if (parsed && (parsed.content || parsed.code)) return parsed
-    } catch {}
+    } catch { }
   }
 
   // Match all fenced code blocks (supports tags like c++, cpp, javascript, python, java, c)
@@ -964,7 +965,7 @@ describe('${baseName} Test Suite', () => {
  * 1. AI Coding Assistant
  * Actions: 'explain' | 'generate' | 'fix_bugs' | 'refactor' | 'generate_tests' | 'convert'
  */
-export async function codingAssistant({ action, code = '', language = 'java', targetLanguage = 'python', prompt = '', model, user = 'DevUser', temperature, filename = '' }) {
+export async function codingAssistant({ action, code = '', language = 'java', targetLanguage = 'python', prompt = '', model, user = 'DevUser', temperature, filename = '', compilerError = '' }) {
   const modelKey = model || process.env.GEMINI_MODEL || 'gemini-3.8-flash'
   const targetModel = MODEL_MAP[modelKey] || 'gemini-3.8-flash'
   const parsedTemp = parseFloat(temperature)
@@ -990,14 +991,21 @@ public class AppService {
   const targetFile = filename || getDefaultFilename(activeLang, activeCode)
   const fallbackTitle = action === 'fix_bugs' ? `Bug Fixes (${activeLang})` :
     action === 'generate_tests' ? `Unit Tests (${activeLang})` :
-    action === 'refactor' ? `Refactored ${activeLang} Code` :
-    action === 'explain' ? `Code Explanation (${activeLang})` : 'AI Assistance'
+      action === 'refactor' ? `Refactored ${activeLang} Code` :
+        action === 'explain' ? `Code Explanation (${activeLang})` : 'AI Assistance'
 
   // Pre-check syntax/compiler errors for fix_bugs
   let preDiagnostics = []
   if (action === 'fix_bugs') {
+    if (compilerError && typeof compilerError === 'string' && compilerError.trim()) {
+      preDiagnostics.push(compilerError.trim())
+    }
     const preCheck = await runSyntaxAndCompilerCheck(activeCode, activeLang, targetFile)
-    preDiagnostics = preCheck.diagnostics || []
+    if (preCheck.diagnostics?.length) {
+      for (const d of preCheck.diagnostics) {
+        if (!preDiagnostics.includes(d)) preDiagnostics.push(d)
+      }
+    }
   }
 
   // Attempt live Gemini call if configured (with multi-model fallback)
@@ -1047,6 +1055,13 @@ Do NOT omit any code or use placeholders.`
 
       // Post-fix verification loop when fixing bugs
       if (action === 'fix_bugs' && finalCode) {
+        if (finalCode.trim() === activeCode.trim() && preDiagnostics.length > 0) {
+          const localFix = applyComprehensiveLocalFixes(activeCode, activeLang, targetFile, preDiagnostics)
+          if (localFix.code && localFix.code.trim() !== activeCode.trim()) {
+            finalCode = localFix.code
+            parsed.content = localFix.content
+          }
+        }
         const postCheck = await runSyntaxAndCompilerCheck(finalCode, activeLang, targetFile)
         if (postCheck.compilerChecked && !postCheck.compilerOk && postCheck.diagnostics.length > 0) {
           try {
@@ -1071,7 +1086,17 @@ Do NOT omit any code or use placeholders.`
                 extraThought = ' Verified clean compilation after refinement.'
               }
             }
-          } catch {}
+          } catch { }
+
+          // Deterministic fallback if compiler errors still remain
+          const finalVerify = await runSyntaxAndCompilerCheck(finalCode, activeLang, targetFile, false)
+          if (finalVerify.compilerChecked && !finalVerify.compilerOk) {
+            const localFix = applyComprehensiveLocalFixes(finalCode, activeLang, targetFile, finalVerify.diagnostics)
+            if (localFix.code && localFix.code.trim() !== finalCode.trim()) {
+              finalCode = localFix.code
+              extraThought = ' Applied local compiler diagnostic repair.'
+            }
+          }
         } else if (postCheck.compilerChecked && postCheck.compilerOk) {
           extraThought = ' Verified clean syntax/compilation.'
         }
@@ -1238,7 +1263,7 @@ Return your assessment in strict JSON format:
     try {
       const match = (rawResult.content || '').match(/\{[\s\S]*\}/)
       if (match) auditData = JSON.parse(match[0])
-    } catch {}
+    } catch { }
 
     if (auditData && auditData.securityIssues) {
       if (!auditData.fixedCode) {
