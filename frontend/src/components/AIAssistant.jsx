@@ -1669,62 +1669,6 @@ export default function AIAssistant() {
                   {codingResult.code && (
                     <CodeBlock code={codingResult.code} language={codingResult.codeLanguage} />
                   )}
-
-                  <div className="flex gap-2 pt-1 border-t border-ide-border/60 flex-wrap">
-                    {codingResult.code && (
-                      <>
-                        {codingResult.action === 'generate_tests' ? (
-                          <button
-                            onClick={() => {
-                              const testFile = codingResult.targetFile || 'AppServiceTest.java'
-                              createFile(testFile, codingResult.code, 'ai')
-                              addChatMessage({
-                                role: 'assistant',
-                                content: `🧪 Created test suite in \`${testFile}\` and opened in editor!`,
-                                fileAction: 'created',
-                                targetFile: testFile,
-                              })
-                            }}
-                            className="flex-1 py-1.5 bg-ide-green hover:bg-ide-green/80 text-black rounded-lg text-xs font-semibold transition-colors cursor-pointer flex items-center justify-center gap-1"
-                          >
-                            <TestTube2 size={11} /> Create Test File ({codingResult.targetFile || 'Test'})
-                          </button>
-                        ) : (
-                          <button
-                            onClick={() => {
-                              const target = applyFixedCodeToEditor(
-                                codingResult.code,
-                                codingResult.targetFile || activeEditorTab || activeFile.name || 'Main.java',
-                                codingResult.codeLanguage || activeFile.lang
-                              )
-                              setCodingResult((prev) => (prev ? { ...prev, appliedToEditor: true } : prev))
-                              addChatMessage({
-                                role: 'assistant',
-                                content: `⚡ **Bug Fix Applied!** Applied ${codingResult.action === 'fix_bugs' ? 'bug fixes' : 'refactored code'} to \`${target}\` in the code editor.`,
-                                fileAction: 'modified',
-                                targetFile: target,
-                              })
-                            }}
-                            className="flex-1 py-1.5 bg-ide-accent hover:bg-ide-accent-hover text-black rounded-lg text-xs font-semibold transition-colors cursor-pointer flex items-center justify-center gap-1"
-                          >
-                            <Pencil size={10} /> {codingResult.appliedToEditor ? `Re-apply to ${codingResult.targetFile || activeFile.name}` : `Apply Fix to ${codingResult.targetFile || activeFile.name}`}
-                          </button>
-                        )}
-                        <button
-                          onClick={() => handleApplyCode('save_new', codingResult)}
-                          className="py-1.5 px-3 bg-ide-panel hover:bg-ide-border text-ide-text rounded-lg text-xs font-semibold transition-colors cursor-pointer flex items-center gap-1"
-                        >
-                          <FilePlus2 size={10} /> Save New
-                        </button>
-                      </>
-                    )}
-                    <button
-                      onClick={() => setCodingResult(null)}
-                      className="py-1.5 px-3 bg-ide-panel hover:bg-ide-border text-ide-text rounded-lg text-xs transition-colors cursor-pointer"
-                    >
-                      Run Another
-                    </button>
-                  </div>
                 </div>
               </div>
             )}

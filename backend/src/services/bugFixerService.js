@@ -653,8 +653,8 @@ export function applyComprehensiveLocalFixes(code = '', language = '', targetFil
       fixedCode = fixedCode.replace(/(?:===?|\b==|\bis\b)\s*null\b/gi, 'is None')
       explanationPoints.push('**Null Literal**: Replaced `null` with Python `None`.')
     }
-    if (/^(\s*(?:if|elif)\s+[a-zA-Z_]\w*)\s*=\s*([^=:\n]+)(:?\s*)$/gm.test(fixedCode)) {
-      fixedCode = fixedCode.replace(/^(\s*(?:if|elif)\s+[a-zA-Z_]\w*)\s*=\s*([^=:\n]+)(:?\s*)$/gm, '$1 == $2$3')
+    if (/^(\s*(?:if|elif)\s+\(?[a-zA-Z_]\w*)\s*=\s*([^=:\n)]+\)?)(:?\s*)$/gm.test(fixedCode)) {
+      fixedCode = fixedCode.replace(/^(\s*(?:if|elif)\s+\(?[a-zA-Z_]\w*)\s*=\s*([^=:\n)]+\)?)(:?\s*)$/gm, '$1 == $2$3')
       explanationPoints.push('**Comparison Operator**: Replaced `=` with `==` in conditional.')
     }
 
