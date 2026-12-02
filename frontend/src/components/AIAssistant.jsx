@@ -1669,6 +1669,18 @@ export default function AIAssistant() {
                   {codingResult.code && (
                     <CodeBlock code={codingResult.code} language={codingResult.codeLanguage} />
                   )}
+
+                  <div className="flex items-center justify-end pt-1 border-t border-ide-border/60">
+                    <button
+                      onClick={() => handleCodingAction(codingResult.action)}
+                      disabled={isCodingLoading}
+                      title="Refresh & re-analyze active code"
+                      className="py-1.5 px-3 bg-ide-accent/15 hover:bg-ide-accent/25 text-ide-accent border border-ide-accent/30 rounded-lg text-xs font-semibold transition-colors cursor-pointer flex items-center gap-1.5 disabled:opacity-50"
+                    >
+                      <RefreshCw size={12} className={isCodingLoading ? 'animate-spin' : ''} />
+                      <span>Refresh</span>
+                    </button>
+                  </div>
                 </div>
               </div>
             )}

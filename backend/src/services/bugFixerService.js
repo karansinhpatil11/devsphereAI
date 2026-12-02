@@ -614,6 +614,18 @@ export function applyComprehensiveLocalFixes(code = '', language = '', targetFil
     }
     fixedCode = balanceDelimiters(fixedCode, explanationPoints)
   } else if (lang === 'python') {
+    // Missing 'def' keyword before function definition: e.g. main(): or solve(a, b):
+    const pyReserved = new Set(['if', 'elif', 'else', 'while', 'for', 'with', 'except', 'finally', 'try', 'class', 'def', 'match', 'case', 'return', 'yield', 'assert', 'del', 'raise', 'lambda', 'print'])
+    fixedCode = fixedCode.replace(
+      /^([ \t]*)([a-zA-Z_]\w*)\s*\(([a-zA-Z0-9_,\s=*]*)\)\s*:\s*$/gm,
+      (full, indent, fnName, params) => {
+        if (pyReserved.has(fnName)) return full
+        const nextLineIdx = fixedCode.slice(0, fixedCode.indexOf(full)).split('\n').length
+        explanationPoints.push(`**Missing \`def\` Keyword (Line ${nextLineIdx})**: Added \`def\` before \`${fnName}(${params}):\`.`)
+        return `${indent}def ${fnName}(${params}):`
+      }
+    )
+
     // Missing function name: def (): -> def main(): (or inferred called function name)
     if (/^(\s*)def\s*\(/m.test(fixedCode)) {
       const mainBlockCall = fixedCode.match(/if\s+__name__\s*==?\s*['"]__main__['"]\s*:\s*\n\s*([a-zA-Z_]\w*)\s*\(/)
