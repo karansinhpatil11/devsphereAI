@@ -124,17 +124,21 @@ app.use('/api/tasks', taskRoutes)
 app.use('/api/docs', docRoutes)
 app.use('/api/compiler', compilerRoutes)
 
-app.get('/api/health', (req, res) => res.json({
-  status: 'ok',
-  timestamp: new Date().toISOString(),
-  database: isDBConnected() ? 'connected' : 'connecting_or_fallback',
-  dbUri: process.env.MONGODB_URI || 'mongodb://localhost:27017/',
-  aiProvider: 'Google Gemini',
-  aiModel: process.env.GEMINI_MODEL || 'gemini-3.8-flash',
-  aiConfigured: !!(process.env.GEMINI_API_KEY || process.env.GOOGLE_API_KEY || (process.env.OPENAI_API_KEY && !process.env.OPENAI_API_KEY.includes('your_'))),
-  githubConfigured: !!(process.env.GITHUB_TOKEN && !process.env.GITHUB_TOKEN.includes('your_')),
-  authEnabled: true
-}))
+app.get('/api/health', (req, res) => {
+  const rawUri = process.env.MONGODB_URI || 'mongodb://localhost:27017/'
+  const maskedUri = rawUri.replace(/\/\/([^:]+):([^@]+)@/, '//***:***@')
+  return res.json({
+    status: 'ok',
+    timestamp: new Date().toISOString(),
+    database: isDBConnected() ? 'connected' : 'connecting_or_fallback',
+    dbUri: maskedUri,
+    aiProvider: 'Google Gemini',
+    aiModel: process.env.GEMINI_MODEL || 'gemini-3.8-flash',
+    aiConfigured: !!(process.env.GEMINI_API_KEY || process.env.GOOGLE_API_KEY || (process.env.OPENAI_API_KEY && !process.env.OPENAI_API_KEY.includes('your_'))),
+    githubConfigured: !!(process.env.GITHUB_TOKEN && !process.env.GITHUB_TOKEN.includes('your_')),
+    authEnabled: true
+  })
+})
 
 // Serve frontend production build if available
 const __filename = fileURLToPath(import.meta.url)

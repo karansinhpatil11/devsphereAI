@@ -564,8 +564,6 @@ export default function AIAssistant() {
 
   // ── 1. AI Coding Assistant Actions (Explain, Fix, Refactor, Tests) ─
   const handleCodingAction = async (action, promptText = '') => {
-    setIsCodingLoading(true)
-    setCodingResult(null)
     let activeFile = getActiveFileInfo()
     if (!activeFile.code) {
       const defaultFile = fileCache['AppService.java'] || fileCache['Main.js'] || Object.values(fileCache)[0]
@@ -576,22 +574,69 @@ export default function AIAssistant() {
 
     let displayPrompt = ''
     if (action === 'explain') displayPrompt = `Explain the active ${activeFile.name} code in detail.`
-    else if (action === 'fix_bugs') displayPrompt = `Identify and fix all errors in ${activeFile.name}.`
+    else if (action === 'fix_bugs') displayPrompt = `Scan ${activeFile.name}, identify any errors or missing statements, and suggest the corrected code.`
     else if (action === 'refactor') displayPrompt = `Refactor ${activeFile.name} with clean architecture and best practices.`
     else if (action === 'generate_tests') displayPrompt = `Generate unit test suite for ${activeFile.name}.`
 
-    try {
-      const lastErr = window.__ideLastCompilerError
-      const matchingCompilerError =
-        action === 'fix_bugs' && lastErr && lastErr.filename === activeFile.name ? lastErr.error : ''
+    // Route Fix Bugs directly into AI Agent Chat as requested
+    if (action === 'fix_bugs') {
+      setActiveMode('chat')
+      setCodingResult(null)
+      setAiTyping(true)
+      addChatMessage({
+        role: 'user',
+        content: promptText || `Fix bugs in \`${activeFile.name}\` (${activeFile.lang?.toUpperCase()})`,
+      })
 
+      try {
+        const lastErr = window.__ideLastCompilerError
+        const matchingCompilerError =
+          lastErr && lastErr.filename === activeFile.name ? lastErr.error : ''
+
+        const res = await codingAssist({
+          action: 'fix_bugs',
+          code: activeFile.code,
+          language: activeFile.lang,
+          filename: activeFile.name,
+          prompt: promptText || displayPrompt,
+          compilerError: matchingCompilerError,
+          model: localModel,
+          temperature: aiTemperature,
+        })
+
+        const data = res.data || {}
+        const targetFile = data.targetFile || activeFile.name
+        const fixedLang = data.codeLanguage || activeFile.lang
+
+        addChatMessage({
+          role: 'assistant',
+          thought: data.thought || `Scanned ${activeFile.name} (${fixedLang}) with Gemini Agent for errors and missing statements.`,
+          content: `🛠️ **Gemini Bug Scan & Fix Suggestion for \`${targetFile}\` (${fixedLang?.toUpperCase()})**\n\n${data.content || 'Identified issues and prepared the corrected code.'}\n\n👇 **Review the suggested code below and click \`⚡ Apply Fix to Editor\` to update \`${targetFile}\`:**`,
+          code: data.code,
+          codeLanguage: fixedLang,
+          targetFile,
+        })
+      } catch (err) {
+        addChatMessage({
+          role: 'assistant',
+          content: `Error scanning & fixing \`${activeFile.name}\`: ${err.response?.data?.error || err.message}`,
+        })
+      } finally {
+        setAiTyping(false)
+      }
+      return
+    }
+
+    setIsCodingLoading(true)
+    setCodingResult(null)
+
+    try {
       const res = await codingAssist({
         action,
         code: activeFile.code,
         language: activeFile.lang,
         filename: activeFile.name,
         prompt: promptText || displayPrompt,
-        compilerError: matchingCompilerError,
         model: localModel,
         temperature: aiTemperature,
       })
@@ -599,16 +644,6 @@ export default function AIAssistant() {
       const targetFile = res.data.targetFile || (action === 'generate_tests'
         ? `${activeFile.name.replace(/\.[^.]+$/, '')}${activeFile.lang === 'java' ? 'Test.java' : '.test.js'}`
         : activeFile.name)
-
-      let appliedToEditor = false
-      if (action === 'fix_bugs' && res.data.code) {
-        const appliedTarget = applyFixedCodeToEditor(
-          res.data.code,
-          targetFile,
-          res.data.codeLanguage || activeFile.lang
-        )
-        appliedToEditor = !!appliedTarget
-      }
 
       if (action === 'generate_tests' && res.data.code) {
         try {
@@ -631,7 +666,6 @@ export default function AIAssistant() {
         code: res.data.code,
         codeLanguage: res.data.codeLanguage || activeFile.lang,
         targetFile,
-        appliedToEditor,
         actions: ['Apply Code'],
       })
     } catch (err) {
@@ -1073,7 +1107,7 @@ export default function AIAssistant() {
         return
       }
 
-      // 7b. FIX BUG TASK (Fixes all 5 languages: C, C++, Java, Python, JavaScript directly into Code Editor)
+      // 7b. FIX BUG TASK (Scans editor code & suggests fixed code in AI Agent Chat for all 5 languages)
       if (taskIntent.type === 'bug_fix') {
         const lastErr = window.__ideLastCompilerError
         const matchingCompilerError = lastErr && lastErr.filename === activeFile.name ? lastErr.error : ''
@@ -1089,18 +1123,15 @@ export default function AIAssistant() {
         })
         const fixData = fixRes.data || {}
         const fixedLang = fixData.codeLanguage || activeFile.lang
-        const appliedTarget = fixData.code
-          ? applyFixedCodeToEditor(fixData.code, fixData.targetFile || activeFile.name, fixedLang)
-          : null
+        const targetFile = fixData.targetFile || activeFile.name
 
         addChatMessage({
           role: 'assistant',
-          thought: `Analyzed and fixed errors in ${activeFile.name} (${fixedLang?.toUpperCase()}).`,
-          content: `⚡ **Fix Bug: \`${appliedTarget || activeFile.name}\` (${fixedLang?.toUpperCase()})**\n\n${appliedTarget ? `✅ **Fixed code automatically applied into the Code Editor (\`${appliedTarget}\`).**\n\n` : ''}${fixData.content || 'Resolved all bugs, edge cases, and runtime issues in the code.'}`,
+          thought: fixData.thought || `Scanned ${activeFile.name} (${fixedLang?.toUpperCase()}) with Gemini Agent for errors and missing statements.`,
+          content: `🛠️ **Gemini Bug Scan & Fix Suggestion for \`${targetFile}\` (${fixedLang?.toUpperCase()})**\n\n${fixData.content || 'Identified issues and prepared the corrected code.'}\n\n👇 **Click \`⚡ Apply Fix to Editor\` below to update \`${targetFile}\`:**`,
           code: fixData.code,
           codeLanguage: fixedLang,
-          fileAction: appliedTarget ? 'modified' : undefined,
-          targetFile: appliedTarget || activeFile.name,
+          targetFile,
         })
         return
       }
@@ -1228,28 +1259,17 @@ export default function AIAssistant() {
       const active = getActiveFileInfo()
       const targetFile = message.targetFile || (activeEditorTab && activeEditorTab !== 'welcome' && activeEditorTab !== 'compiler' ? activeEditorTab : active.name) || 'Main.java'
       if (targetFile && targetFile !== 'welcome' && targetFile !== 'compiler') {
-        // Direct synchronous editor update
-        if (fileCache[targetFile]) {
-          fileCache[targetFile].content = message.code
-        }
-        const base = targetFile.replace(/\.[^.]+$/, '')
-        if (fileCache[base]) fileCache[base].content = message.code
-
-        if (window.__ideSetEditorCode) {
-          window.__ideSetEditorCode(message.code, targetFile)
-        }
-        window.dispatchEvent(
-          new CustomEvent('ide-code-updated', {
-            detail: { code: message.code, filename: targetFile },
-          })
+        const appliedTarget = applyFixedCodeToEditor(
+          message.code,
+          targetFile,
+          message.codeLanguage || active.lang
         )
-        updateFile(targetFile, message.code, 'ai')
-        useStore.getState().setActiveEditorTab(targetFile)
+        useStore.getState().setActiveEditorTab(appliedTarget || targetFile)
         addChatMessage({
           role: 'assistant',
-          content: `⚡ **Bug Fix Applied to Editor!**\n\nSuccessfully wrote and updated the code in \`${targetFile}\`.`,
+          content: `⚡ **Fix Applied to Code Editor!**\n\nSuccessfully updated \`${appliedTarget || targetFile}\` in the code editor.`,
           fileAction: 'modified',
-          targetFile,
+          targetFile: appliedTarget || targetFile,
         })
       } else {
         handleApplyCode('save_new', message)
@@ -1850,14 +1870,11 @@ export default function AIAssistant() {
                     ℹ️ <strong>Bug Scan Notice:</strong> This audit only describes code errors and calculates the health score. To generate and apply verified code fixes, use the <strong>Fix Bug</strong> option.
                   </div>
                   <button
-                    onClick={() => {
-                      setActiveMode('coding')
-                      handleCodingAction('fix_bugs')
-                    }}
+                    onClick={() => handleCodingAction('fix_bugs')}
                     className="w-full py-2 bg-ide-accent/15 hover:bg-ide-accent/25 text-ide-accent border border-ide-accent/30 font-semibold rounded-lg text-xs transition-colors cursor-pointer flex items-center justify-center gap-1.5 shadow-sm"
                   >
                     <Sparkles size={12} />
-                    <span>Go to Fix Bug Option ({activeFile.lang?.toUpperCase()})</span>
+                    <span>Fix Bugs in AI Chat ({activeFile.lang?.toUpperCase()})</span>
                   </button>
                 </div>
               </div>

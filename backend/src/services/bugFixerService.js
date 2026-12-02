@@ -210,12 +210,13 @@ export async function runSyntaxAndCompilerCheck(code = '', language = '', filena
 }
 
 function fixUnclosedStringOnLine(line, explanationPoints, lineNum) {
-  // Check double quotes outside single quotes
+  // Strip triple-quoted string delimiters before counting single-line quotes
+  const lineWithoutTriple = line.replace(/"""|'''/g, '')
   let inSingle = false
   let inDouble = false
   let escaped = false
-  for (let i = 0; i < line.length; i++) {
-    const ch = line[i]
+  for (let i = 0; i < lineWithoutTriple.length; i++) {
+    const ch = lineWithoutTriple[i]
     if (escaped) {
       escaped = false
       continue
@@ -231,6 +232,9 @@ function fixUnclosedStringOnLine(line, explanationPoints, lineNum) {
     explanationPoints.push(`**Unclosed String Literal (Line ${lineNum})**: Closed unterminated \`"\` string literal.`)
     if (/;\s*$/.test(line)) {
       return line.replace(/;\s*$/, '");').replace(/\)\s*\);$/, ');')
+    }
+    if (/\)\s*$/.test(line)) {
+      return line.replace(/\)\s*$/, '")')
     }
     return line + '"'
   }
@@ -610,6 +614,14 @@ export function applyComprehensiveLocalFixes(code = '', language = '', targetFil
     }
     fixedCode = balanceDelimiters(fixedCode, explanationPoints)
   } else if (lang === 'python') {
+    // Missing function name: def (): -> def main(): (or inferred called function name)
+    if (/^(\s*)def\s*\(/m.test(fixedCode)) {
+      const mainBlockCall = fixedCode.match(/if\s+__name__\s*==?\s*['"]__main__['"]\s*:\s*\n\s*([a-zA-Z_]\w*)\s*\(/)
+      const inferredName = (mainBlockCall && mainBlockCall[1]) || 'main'
+      fixedCode = fixedCode.replace(/^(\s*)def\s*\(/gm, `$1def ${inferredName}(`)
+      explanationPoints.push(`**Missing Function Identifier**: Restored missing function name \`${inferredName}\` in \`def ():\` -> \`def ${inferredName}(:\`.`)
+    }
+
     const pyTypos = [
       [/\b(?:pritn|prnit|pirnt|pint|prnt)\s*\(/g, 'print(', 'Corrected misspelled `print(` call.'],
       [/\b(?:System\.out\.println|console\.log)\s*\(/g, 'print(', 'Converted Java/JS print call to Python `print(`.'],
@@ -692,6 +704,10 @@ export function applyComprehensiveLocalFixes(code = '', language = '', targetFil
     fixedCode = balanceDelimiters(fixedCode, explanationPoints)
   } else {
     // JavaScript
+    if (/^(\s*)function\s*\(/m.test(fixedCode)) {
+      fixedCode = fixedCode.replace(/^(\s*)function\s*\(/gm, '$1function main(')
+      explanationPoints.push('**Missing Function Identifier**: Restored missing function name `main` in `function ()`.')
+    }
     const jsTypos = [
       [/\b(?:conosle|cosnole|consol|consoel)\./g, 'console.', 'Corrected misspelled `console` identifier.'],
       [/\bconsole\s*\.\s*\(/g, 'console.log(', 'Restored missing `log` method identifier in `console.(...)`.'],
