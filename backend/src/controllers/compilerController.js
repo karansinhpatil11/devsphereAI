@@ -333,10 +333,17 @@ async function runPythonNative(code, stdin = '', timeout = 12000) {
       if (!/^[a-zA-Z0-9._-]{1,64}$/.test(pkgName)) break
 
       try {
-        execFileSync(pythonPath, ['-m', 'pip', 'install', '--target', PY_PKG_CACHE, '--quiet', '--no-input', pkgName], {
-          timeout: 45000,
-          stdio: 'ignore',
-        })
+        try {
+          execFileSync(pythonPath, ['-m', 'pip', 'install', '--target', PY_PKG_CACHE, '--break-system-packages', '--quiet', '--no-input', pkgName], {
+            timeout: 45000,
+            stdio: 'ignore',
+          })
+        } catch {
+          execFileSync(pythonPath, ['-m', 'pip', 'install', '--target', PY_PKG_CACHE, '--quiet', '--no-input', pkgName], {
+            timeout: 45000,
+            stdio: 'ignore',
+          })
+        }
         const rerun = await executePythonFile(pythonPath, tmpFile, stdin, timeout, pyEnv)
         if (!rerun) break
         outcome = rerun
