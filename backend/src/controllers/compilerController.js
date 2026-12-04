@@ -1,9 +1,48 @@
-import { execFile, spawn } from 'child_process'
+import { execFile, execFileSync, spawn } from 'child_process'
 import fs from 'fs'
 import path from 'path'
 import os from 'os'
 import axios from 'axios'
+import { fileURLToPath } from 'url'
 import { callGeminiDirect } from '../services/aiService.js'
+
+const __compilerDir = path.dirname(fileURLToPath(import.meta.url))
+const BACKEND_NODE_MODULES = path.resolve(__compilerDir, '../../node_modules')
+const PY_PKG_CACHE = path.join(os.tmpdir(), 'devsphere_py_packages')
+const JS_SANDBOX_DIR = path.join(os.tmpdir(), 'devsphere_js_sandbox')
+
+const PYTHON_PACKAGE_ALIASES = {
+  pil: 'pillow',
+  cv2: 'opencv-python-headless',
+  sklearn: 'scikit-learn',
+  bs4: 'beautifulsoup4',
+  yaml: 'pyyaml',
+  dotenv: 'python-dotenv',
+  crypto: 'pycryptodome',
+  cryptodome: 'pycryptodome',
+  jwt: 'PyJWT',
+  dateutil: 'python-dateutil',
+  serial: 'pyserial',
+  fitz: 'PyMuPDF',
+}
+
+function isMissingExternalDependencyError(language, stderr = '') {
+  if (!stderr) return false
+  const l = (language || '').toLowerCase()
+  if (l === 'python' || l === 'py') {
+    return /(?:ModuleNotFoundError|ImportError):\s*No module named/i.test(stderr)
+  }
+  if (l === 'javascript' || l === 'js') {
+    return /Cannot find module|ERR_MODULE_NOT_FOUND|Cannot find package/i.test(stderr)
+  }
+  if (l === 'c' || l === 'cpp' || l === 'c++') {
+    return /fatal error:\s*[^:\n]+:\s*No such file or directory/i.test(stderr) || /undefined reference to/i.test(stderr)
+  }
+  if (l === 'java') {
+    return /error:\s*package\s+(?!java\.|javax\.)[a-zA-Z0-9_.]+\s+does not exist/i.test(stderr)
+  }
+  return false
+}
 
 // Known language aliases & templates - limited to C, C++, Java, Python, JavaScript
 export const SUPPORTED_LANGUAGES = [
@@ -60,23 +99,22 @@ const getNodePath = () => {
 
 /**
  * Execute JavaScript natively with local Node.js process
+ * Supports both CommonJS and ES Modules (import / top-level await) + external npm packages
  */
-function runNodeNative(code, stdin = '', timeout = 10000) {
+function runNodeOnce(code, stdin = '', timeout = 12000) {
   return new Promise((resolve) => {
-    const tmpDir = os.tmpdir()
-    const tmpFile = path.join(tmpDir, `devsphere_run_${Date.now()}_${Math.random().toString(36).slice(2)}.cjs`)
-
-    // Write the user's code directly — do NOT wrap in try-catch that could change behavior
-    const scriptContent = `
-try {
-  ${code}
-} catch (err) {
-  console.error(err.stack || err.message || String(err));
-  process.exit(1);
-}
-`
+    const runsDir = path.join(JS_SANDBOX_DIR, 'runs')
     try {
-      fs.writeFileSync(tmpFile, scriptContent, 'utf8')
+      fs.mkdirSync(runsDir, { recursive: true })
+    } catch { }
+
+    const isEsm = /\b(?:import\s+[\w*{}\s,'"$]+\s+from\s+|import\s+['"][^'"]+['"]|export\s+(?:default|const|let|var|function|class)\b)/.test(code)
+      || (/(?:^|[;\n])\s*(?:const|let|var)?[^=\n]*\bawait\s+/m.test(code) && !/\basync\s+function\b/.test(code))
+    const ext = isEsm ? '.mjs' : '.cjs'
+    const tmpFile = path.join(runsDir, `devsphere_run_${Date.now()}_${Math.random().toString(36).slice(2)}${ext}`)
+
+    try {
+      fs.writeFileSync(tmpFile, code, 'utf8')
     } catch (e) {
       return resolve({
         success: false,
@@ -89,10 +127,16 @@ try {
 
     const nodePath = getNodePath()
     const startTime = Date.now()
+    const nodePaths = [
+      path.join(JS_SANDBOX_DIR, 'node_modules'),
+      BACKEND_NODE_MODULES,
+      process.env.NODE_PATH,
+    ].filter(Boolean).join(path.delimiter)
 
     const child = spawn(nodePath, [tmpFile], {
       timeout,
-      env: { ...process.env, NODE_OPTIONS: '' },
+      cwd: JS_SANDBOX_DIR,
+      env: { ...process.env, NODE_OPTIONS: '', NODE_PATH: nodePaths },
     })
 
     let stdout = ''
@@ -152,10 +196,103 @@ try {
   })
 }
 
+async function runNodeNative(code, stdin = '', timeout = 12000) {
+  let outcome = await runNodeOnce(code, stdin, timeout)
+  for (let attempt = 0; attempt < 2 && outcome && !outcome.success && outcome.stderr; attempt++) {
+    const missingMatch = outcome.stderr.match(/Cannot find (?:module|package) ['"]([^'"\s]+)['"]/i)
+    const rawPkg = missingMatch?.[1] || ''
+    if (!rawPkg || rawPkg.startsWith('.') || rawPkg.startsWith('/')) break
+    const pkgName = rawPkg.startsWith('@')
+      ? rawPkg.split('/').slice(0, 2).join('/')
+      : rawPkg.split('/')[0]
+    if (!/^(?:@[a-z0-9-~][a-z0-9-._~]*\/)?[a-z0-9-~][a-z0-9-._~]*$/.test(pkgName)) break
+    try {
+      fs.mkdirSync(JS_SANDBOX_DIR, { recursive: true })
+      const pkgJsonPath = path.join(JS_SANDBOX_DIR, 'package.json')
+      if (!fs.existsSync(pkgJsonPath)) {
+        fs.writeFileSync(pkgJsonPath, '{"name":"devsphere-js-sandbox","private":true,"version":"1.0.0"}', 'utf8')
+      }
+      const npmBin = process.platform === 'win32' ? 'npm.cmd' : 'npm'
+      execFileSync(npmBin, ['install', '--no-save', '--no-audit', '--no-fund', '--silent', pkgName], {
+        cwd: JS_SANDBOX_DIR,
+        timeout: 25000,
+        shell: process.platform === 'win32',
+        stdio: 'ignore',
+      })
+      outcome = await runNodeOnce(code, stdin, timeout)
+    } catch {
+      break
+    }
+  }
+  return outcome
+}
+
 /**
  * Execute Python code natively using local Python interpreter
+ * Supports cached & on-demand pip installation for external packages (numpy, pandas, scipy, etc.)
  */
-async function runPythonNative(code, stdin = '', timeout = 10000) {
+async function executePythonFile(pythonPath, tmpFile, stdin, timeout, env) {
+  return new Promise((resolve) => {
+    const startTime = Date.now()
+    let stdout = ''
+    let stderr = ''
+    let errored = false
+
+    const child = spawn(pythonPath, [tmpFile], { timeout, env })
+
+    if (stdin) {
+      child.stdin.write(stdin)
+      child.stdin.end()
+    }
+
+    child.stdout.on('data', (data) => {
+      stdout += data.toString()
+      if (stdout.length > 50000) child.kill('SIGKILL')
+    })
+
+    child.stderr.on('data', (data) => {
+      stderr += data.toString()
+      if (stderr.length > 50000) child.kill('SIGKILL')
+    })
+
+    child.on('error', () => {
+      errored = true
+      resolve(null)
+    })
+
+    child.on('close', (exitCode, signal) => {
+      if (errored) return
+      const timeMs = Date.now() - startTime
+
+      if (exitCode === 9009 || (stderr && (stderr.includes('Python was not found') || stderr.includes('not recognized')))) {
+        return resolve(null)
+      }
+
+      if (signal === 'SIGTERM' || timeMs >= timeout) {
+        return resolve({
+          success: false,
+          status: 'TIMEOUT',
+          stdout,
+          stderr: `Execution timed out after ${timeout}ms. Possible infinite loop.`,
+          exitCode: 124,
+          executionTimeMs: timeMs,
+        })
+      }
+
+      resolve({
+        success: exitCode === 0,
+        status: exitCode === 0 ? 'SUCCESS' : 'RUNTIME_ERROR',
+        stdout,
+        stderr,
+        exitCode: exitCode ?? 0,
+        executionTimeMs: timeMs,
+        runner: `native-${pythonPath}`,
+      })
+    })
+  })
+}
+
+async function runPythonNative(code, stdin = '', timeout = 12000) {
   const pythonCandidates = process.platform === 'win32'
     ? ['py', 'python', 'python3']
     : ['python3', 'python']
@@ -164,6 +301,7 @@ async function runPythonNative(code, stdin = '', timeout = 10000) {
   const tmpFile = path.join(tmpDir, `devsphere_run_${Date.now()}_${Math.random().toString(36).slice(2)}.py`)
 
   try {
+    fs.mkdirSync(PY_PKG_CACHE, { recursive: true })
     fs.writeFileSync(tmpFile, code, 'utf8')
   } catch (e) {
     return {
@@ -175,74 +313,40 @@ async function runPythonNative(code, stdin = '', timeout = 10000) {
     }
   }
 
+  const pyEnv = {
+    ...process.env,
+    PYTHONPATH: [PY_PKG_CACHE, process.env.PYTHONPATH].filter(Boolean).join(path.delimiter),
+    MPLBACKEND: 'Agg',
+    PYTHONIOENCODING: 'utf-8',
+  }
+
   for (const pythonPath of pythonCandidates) {
-    const outcome = await new Promise((resolve) => {
-      const startTime = Date.now()
-      let stdout = ''
-      let stderr = ''
-      let errored = false
+    let outcome = await executePythonFile(pythonPath, tmpFile, stdin, timeout, pyEnv)
+    if (!outcome) continue
 
-      const child = spawn(pythonPath, [tmpFile], {
-        timeout,
-        env: { ...process.env },
-      })
+    // Auto-install missing external Python packages (e.g. numpy, pandas, scipy, requests) up to 2 packages
+    for (let installAttempt = 0; installAttempt < 2 && !outcome.success && outcome.stderr; installAttempt++) {
+      const modMatch = outcome.stderr.match(/No module named ['"]([a-zA-Z0-9_.-]+)['"]/i)
+      if (!modMatch) break
+      const rootMod = modMatch[1].split('.')[0]
+      const pkgName = PYTHON_PACKAGE_ALIASES[rootMod.toLowerCase()] || rootMod
+      if (!/^[a-zA-Z0-9._-]{1,64}$/.test(pkgName)) break
 
-      if (stdin) {
-        child.stdin.write(stdin)
-        child.stdin.end()
-      }
-
-      child.stdout.on('data', (data) => {
-        stdout += data.toString()
-        if (stdout.length > 50000) child.kill('SIGKILL')
-      })
-
-      child.stderr.on('data', (data) => {
-        stderr += data.toString()
-        if (stderr.length > 50000) child.kill('SIGKILL')
-      })
-
-      child.on('error', () => {
-        errored = true
-        resolve(null)
-      })
-
-      child.on('close', (exitCode, signal) => {
-        if (errored) return
-        const timeMs = Date.now() - startTime
-
-        // Windows Store App Execution Alias stub returns 9009 or "Python was not found"
-        if (exitCode === 9009 || (stderr && (stderr.includes('Python was not found') || stderr.includes('not recognized')))) {
-          return resolve(null)
-        }
-
-        if (signal === 'SIGTERM' || timeMs >= timeout) {
-          return resolve({
-            success: false,
-            status: 'TIMEOUT',
-            stdout,
-            stderr: `Execution timed out after ${timeout}ms. Possible infinite loop.`,
-            exitCode: 124,
-            executionTimeMs: timeMs,
-          })
-        }
-
-        resolve({
-          success: exitCode === 0,
-          status: exitCode === 0 ? 'SUCCESS' : 'RUNTIME_ERROR',
-          stdout,
-          stderr,
-          exitCode: exitCode ?? 0,
-          executionTimeMs: timeMs,
-          runner: `native-${pythonPath}`,
+      try {
+        execFileSync(pythonPath, ['-m', 'pip', 'install', '--target', PY_PKG_CACHE, '--quiet', '--no-input', pkgName], {
+          timeout: 45000,
+          stdio: 'ignore',
         })
-      })
-    })
-
-    if (outcome) {
-      try { fs.unlinkSync(tmpFile) } catch {}
-      return outcome
+        const rerun = await executePythonFile(pythonPath, tmpFile, stdin, timeout, pyEnv)
+        if (!rerun) break
+        outcome = rerun
+      } catch {
+        break
+      }
     }
+
+    try { fs.unlinkSync(tmpFile) } catch {}
+    return outcome
   }
 
   try { fs.unlinkSync(tmpFile) } catch {}
@@ -264,9 +368,11 @@ function runJavaNative(code, stdin = '', timeout = 12000) {
       fs.mkdirSync(tmpDir, { recursive: true })
     } catch {}
 
+    // Strip package declaration in single-file temp sandbox so `java Main.java` runs smoothly
+    const runnableJavaCode = code.replace(/^\s*package\s+[a-zA-Z0-9_.]+\s*;\s*\r?\n?/m, '')
     const tmpFile = path.join(tmpDir, `${className}.java`)
     try {
-      fs.writeFileSync(tmpFile, code, 'utf8')
+      fs.writeFileSync(tmpFile, runnableJavaCode, 'utf8')
     } catch (e) {
       return resolve({
         success: false,
@@ -345,16 +451,16 @@ function runJavaNative(code, stdin = '', timeout = 12000) {
  */
 async function runViaJudge0(language, code, stdin = '') {
   const judge0Map = {
-    javascript: 63,
-    js: 63,
+    javascript: 102,
+    js: 102,
     typescript: 74,
     ts: 74,
-    python: 71,
-    py: 71,
-    java: 62,
-    c: 50,
-    cpp: 54,
-    'c++': 54,
+    python: 109,
+    py: 109,
+    java: 91,
+    c: 103,
+    cpp: 105,
+    'c++': 105,
     go: 60,
     rust: 73,
     rs: 73,
@@ -397,27 +503,30 @@ async function runViaJudge0(language, code, stdin = '') {
  */
 async function runViaWandbox(language, code, stdin = '') {
   const wandboxMap = {
-    cpp: 'gcc-head',
-    'c++': 'gcc-head',
-    c: 'gcc-head',
-    rust: 'rust-head',
-    rs: 'rust-head',
-    go: 'go-head',
-    python: 'cpython-3.11.0',
-    py: 'cpython-3.11.0',
+    cpp: { compiler: 'gcc-head', raw: '-std=c++17\n-lm\n-pthread' },
+    'c++': { compiler: 'gcc-head', raw: '-std=c++17\n-lm\n-pthread' },
+    c: { compiler: 'gcc-head-c', raw: '-lm\n-pthread' },
+    rust: { compiler: 'rust-head' },
+    rs: { compiler: 'rust-head' },
+    go: { compiler: 'go-head' },
+    python: { compiler: 'cpython-3.11.0' },
+    py: { compiler: 'cpython-3.11.0' },
   }
 
-  const compiler = wandboxMap[language.toLowerCase()]
-  if (!compiler) return null
+  const target = wandboxMap[language.toLowerCase()]
+  if (!target) return null
 
   const startTime = Date.now()
+  const payload = {
+    compiler: target.compiler,
+    code,
+    stdin: stdin || '',
+  }
+  if (target.raw) payload['compiler-option-raw'] = target.raw
+
   const res = await axios.post(
     'https://wandbox.org/api/compile.json',
-    {
-      compiler,
-      code,
-      stdin: stdin || '',
-    },
+    payload,
     { timeout: 7000 }
   )
 
@@ -674,13 +783,24 @@ export async function executeCode(req, res) {
       }
     }
 
-    // If native execution succeeded, return immediately
+    // If native execution succeeded (or failed with a real user code error, NOT missing external library), return
     if (result && result.success !== undefined) {
       if (result.stderr) {
         result.stderr = result.stderr
           .replace(/\/tmp\/[^\s]+/g, (m) => m.split('/').pop())
           .replace(/at Object\.<anonymous>.*$/gm, '')
           .trim()
+      }
+      if (!result.success && isMissingExternalDependencyError(normLang, result.stderr)) {
+        const externalRes = await runViaGeminiEngine(normLang, code, stdin, model)
+        if (externalRes && externalRes.success) {
+          return res.json({
+            language: normLang,
+            timestamp: new Date().toISOString(),
+            ...externalRes,
+            runner: 'gemini-external-runtime',
+          })
+        }
       }
       return res.json({
         language: normLang,
@@ -699,8 +819,18 @@ export async function executeCode(req, res) {
       console.warn('[Judge0 Sandbox Notice]', jErr.message)
     }
 
-    // If Judge0 succeeded, return immediately
     if (result && result.success !== undefined) {
+      if (!result.success && isMissingExternalDependencyError(normLang, result.stderr)) {
+        const externalRes = await runViaGeminiEngine(normLang, code, stdin, model)
+        if (externalRes && externalRes.success) {
+          return res.json({
+            language: normLang,
+            timestamp: new Date().toISOString(),
+            ...externalRes,
+            runner: 'gemini-external-runtime',
+          })
+        }
+      }
       return res.json({
         language: normLang,
         timestamp: new Date().toISOString(),
@@ -719,6 +849,17 @@ export async function executeCode(req, res) {
     }
 
     if (result && result.success !== undefined) {
+      if (!result.success && isMissingExternalDependencyError(normLang, result.stderr)) {
+        const externalRes = await runViaGeminiEngine(normLang, code, stdin, model)
+        if (externalRes && externalRes.success) {
+          return res.json({
+            language: normLang,
+            timestamp: new Date().toISOString(),
+            ...externalRes,
+            runner: 'gemini-external-runtime',
+          })
+        }
+      }
       return res.json({
         language: normLang,
         timestamp: new Date().toISOString(),
