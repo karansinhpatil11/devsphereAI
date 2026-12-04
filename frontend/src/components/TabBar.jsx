@@ -1,4 +1,4 @@
-import React, { useState } from 'react'
+import React, { useState, useEffect, useRef } from 'react'
 import useStore from '../store/useStore'
 import {
   X,
@@ -21,6 +21,39 @@ export default function TabBar() {
   const { openTabs, activeEditorTab, setActiveEditorTab, closeTab, createFile } = useStore()
   const [showNewFileModal, setShowNewFileModal] = useState(false)
   const [newFileName, setNewFileName] = useState('')
+  const modalRef = useRef(null)
+  const newFileInputRef = useRef(null)
+
+  useEffect(() => {
+    const handleOpenNewFile = () => {
+      if (activeEditorTab === 'welcome' || openTabs.length === 0) {
+        window.dispatchEvent(new CustomEvent('ide-open-welcome-new-file'))
+      } else {
+        setShowNewFileModal(true)
+        setTimeout(() => newFileInputRef.current?.focus(), 0)
+      }
+    }
+    window.addEventListener('ide-open-new-file', handleOpenNewFile)
+    return () => window.removeEventListener('ide-open-new-file', handleOpenNewFile)
+  }, [activeEditorTab, openTabs.length])
+
+  useEffect(() => {
+    if (!showNewFileModal) return
+    const handleOutside = (e) => {
+      if (modalRef.current && !modalRef.current.contains(e.target)) {
+        setShowNewFileModal(false)
+      }
+    }
+    const handleEsc = (e) => {
+      if (e.key === 'Escape') setShowNewFileModal(false)
+    }
+    document.addEventListener('mousedown', handleOutside)
+    window.addEventListener('keydown', handleEsc)
+    return () => {
+      document.removeEventListener('mousedown', handleOutside)
+      window.removeEventListener('keydown', handleEsc)
+    }
+  }, [showNewFileModal])
 
   const handleCreateFileSubmit = (e) => {
     e.preventDefault()
@@ -89,10 +122,10 @@ export default function TabBar() {
       </div>
 
       {/* VS Code New File (+) Button */}
-      <div className="relative flex items-center px-1 shrink-0">
+      <div className="relative flex items-center px-1 shrink-0" ref={modalRef}>
         <button
           onClick={() => setShowNewFileModal(!showNewFileModal)}
-          title="New File (Python, JS, C++, Java, etc.)"
+          title="New File (Ctrl+Alt+N)"
           className="p-1.5 rounded hover:bg-ide-border text-ide-text hover:text-ide-text-bright transition-colors cursor-pointer"
         >
           <Plus size={14} />
@@ -106,8 +139,9 @@ export default function TabBar() {
                 Create New File
               </span>
               <button
+                type="button"
                 onClick={() => setShowNewFileModal(false)}
-                className="text-ide-text/40 hover:text-ide-text"
+                className="text-ide-text/40 hover:text-ide-text cursor-pointer"
               >
                 ✕
               </button>
@@ -115,6 +149,7 @@ export default function TabBar() {
 
             <form onSubmit={handleCreateFileSubmit} className="space-y-2">
               <input
+                ref={newFileInputRef}
                 type="text"
                 value={newFileName}
                 onChange={(e) => setNewFileName(e.target.value)}

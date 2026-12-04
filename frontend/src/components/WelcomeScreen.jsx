@@ -39,14 +39,9 @@ export default function WelcomeScreen() {
   const folderInputRef = useRef(null)
 
   React.useEffect(() => {
-    const onKeyDown = (e) => {
-      if (e.ctrlKey && e.altKey && e.key.toLowerCase() === 'n') {
-        e.preventDefault()
-        setShowNewFileInput(true)
-      }
-    }
-    window.addEventListener('keydown', onKeyDown)
-    return () => window.removeEventListener('keydown', onKeyDown)
+    const onOpenWelcomeNewFile = () => setShowNewFileInput(true)
+    window.addEventListener('ide-open-welcome-new-file', onOpenWelcomeNewFile)
+    return () => window.removeEventListener('ide-open-welcome-new-file', onOpenWelcomeNewFile)
   }, [])
 
   const handleOpenFolder = async () => {
@@ -318,24 +313,36 @@ export default function WelcomeScreen() {
                 Keyboard Shortcuts
               </h2>
               <div className="space-y-1.5 text-xs text-ide-text/70">
-                <div className="flex items-center justify-between py-1 px-2 rounded bg-ide-panel/40 border border-ide-border/40">
+                <button
+                  type="button"
+                  onClick={() => window.__ideToggleTerminalPanel?.()}
+                  className="w-full flex items-center justify-between py-1 px-2 rounded bg-ide-panel/40 hover:bg-ide-panel border border-ide-border/40 hover:border-ide-accent/40 transition-colors cursor-pointer text-left"
+                >
                   <span>Toggle Integrated Terminal</span>
                   <kbd className="px-1.5 py-0.5 rounded bg-ide-bg border border-ide-border text-[10px] font-mono text-ide-accent">
                     Ctrl + `
                   </kbd>
-                </div>
-                <div className="flex items-center justify-between py-1 px-2 rounded bg-ide-panel/40 border border-ide-border/40">
+                </button>
+                <button
+                  type="button"
+                  onClick={() => window.__ideTriggerCompileRun?.()}
+                  className="w-full flex items-center justify-between py-1 px-2 rounded bg-ide-panel/40 hover:bg-ide-panel border border-ide-border/40 hover:border-emerald-400/40 transition-colors cursor-pointer text-left"
+                >
                   <span>Compile & Run Active Code</span>
                   <kbd className="px-1.5 py-0.5 rounded bg-ide-bg border border-ide-border text-[10px] font-mono text-emerald-400">
                     Ctrl + Enter
                   </kbd>
-                </div>
-                <div className="flex items-center justify-between py-1 px-2 rounded bg-ide-panel/40 border border-ide-border/40">
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setShowNewFileInput(true)}
+                  className="w-full flex items-center justify-between py-1 px-2 rounded bg-ide-panel/40 hover:bg-ide-panel border border-ide-border/40 hover:border-ide-cyan/40 transition-colors cursor-pointer text-left"
+                >
                   <span>Create New File Prompt</span>
                   <kbd className="px-1.5 py-0.5 rounded bg-ide-bg border border-ide-border text-[10px] font-mono text-ide-cyan">
                     Ctrl + Alt + N
                   </kbd>
-                </div>
+                </button>
               </div>
             </div>
           </div>

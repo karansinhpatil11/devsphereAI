@@ -33,6 +33,7 @@ export default function CodeEditor({ tabId }) {
   const [scanResult, setScanResult] = useState(null)
   const textareaRef = useRef(null)
   const highlightRef = useRef(null)
+  const runCodeRef = useRef(null)
 
   const handleScroll = (e) => {
     if (highlightRef.current) {
@@ -334,7 +335,7 @@ export default function CodeEditor({ tabId }) {
     setScanResult((prev) => ({ ...prev, applied: true }))
   }
 
-  // Keyboard shortcut listener on editor textarea
+  // Keyboard shortcut listener on editor textarea (global Ctrl+Enter handled by IDELayout via window.__ideRunActiveCode)
   const handleKeyDown = (e) => {
     if (e.key === 'Tab') {
       e.preventDefault()
@@ -349,11 +350,17 @@ export default function CodeEditor({ tabId }) {
           textareaRef.current.selectionEnd = start + 4
         }
       }, 0)
-    } else if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) {
-      e.preventDefault()
-      handleRunCode()
     }
   }
+
+  runCodeRef.current = handleRunCode
+
+  useEffect(() => {
+    window.__ideRunActiveCode = () => runCodeRef.current?.()
+    return () => {
+      delete window.__ideRunActiveCode
+    }
+  }, [])
 
   return (
     <div className="flex flex-col h-full bg-ide-bg overflow-hidden text-xs font-mono">
@@ -466,6 +473,7 @@ export default function CodeEditor({ tabId }) {
                 {/* Editable textarea on top with synchronized scroll & caret */}
                 <textarea
                   ref={textareaRef}
+                  data-ide-code-editor="true"
                   value={code}
                   onChange={handleCodeChange}
                   onKeyDown={handleKeyDown}

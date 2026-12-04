@@ -201,16 +201,78 @@ export default function IDELayout() {
     return () => { delete window.__ideSetCompilerOutput }
   }, [])
 
-  // Ctrl+` keyboard shortcut to toggle terminal/bottom panel
+  // Global IDE keyboard shortcuts: Ctrl+` (terminal), Ctrl+Enter (compile & run), Ctrl+Alt+N (new file)
   React.useEffect(() => {
-    const handleKeyDown = (e) => {
-      if (e.ctrlKey && e.key === '`') {
-        e.preventDefault()
-        setShowBottomPanel((prev) => !prev)
+    const triggerCompileRun = () => {
+      if (typeof window.__ideRunActiveCode === 'function') {
+        window.__ideRunActiveCode()
+        return
+      }
+      const state = useStore.getState()
+      const fileTab = (state.openTabs || []).find((t) => t.id && t.id !== 'welcome')
+      if (fileTab) {
+        state.setActiveEditorTab(fileTab.id)
+        setTimeout(() => {
+          window.__ideRunActiveCode?.()
+        }, 60)
+      } else {
+        setCompilerOutput({
+          success: false,
+          status: 'NO_ACTIVE_FILE',
+          stdout: '',
+          stderr: 'No active code file open. Create or open a C, C++, Java, Python, or JavaScript file, then press Ctrl + Enter to compile & run.',
+          exitCode: 1,
+          executionTimeMs: 0,
+        })
+        setShowBottomPanel(true)
+        setActiveBottomTab('output')
       }
     }
-    window.addEventListener('keydown', handleKeyDown)
-    return () => window.removeEventListener('keydown', handleKeyDown)
+
+    const handleKeyDown = (e) => {
+      const mod = e.ctrlKey || e.metaKey
+      if (!mod) return
+
+      // Ctrl + ` : Toggle Integrated Terminal / Bottom Panel
+      if (!e.altKey && (e.code === 'Backquote' || e.key === '`')) {
+        e.preventDefault()
+        setShowBottomPanel((prev) => !prev)
+        return
+      }
+
+      // Ctrl + Alt + N (or Alt+Shift+N fallback): Create New File Prompt
+      if (e.altKey && (e.code === 'KeyN' || (e.key || '').toLowerCase() === 'n')) {
+        e.preventDefault()
+        e.stopPropagation()
+        window.dispatchEvent(new CustomEvent('ide-open-new-file'))
+        return
+      }
+
+      // Ctrl + Enter : Compile & Run Active Code
+      if (!e.altKey && (e.key === 'Enter' || e.code === 'Enter' || e.code === 'NumpadEnter')) {
+        const activeEl = document.activeElement
+        const tag = activeEl?.tagName
+        const isCodeEditor = activeEl?.dataset?.ideCodeEditor === 'true'
+        const isOtherTextInput = !isCodeEditor && (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || activeEl?.isContentEditable)
+        if (isOtherTextInput) return
+
+        e.preventDefault()
+        e.stopPropagation()
+        triggerCompileRun()
+      }
+    }
+
+    window.__ideTriggerCompileRun = triggerCompileRun
+    window.__ideToggleTerminalPanel = () => {
+      setShowBottomPanel((prev) => !prev)
+      setActiveBottomTab('terminal')
+    }
+    window.addEventListener('keydown', handleKeyDown, true)
+    return () => {
+      window.removeEventListener('keydown', handleKeyDown, true)
+      delete window.__ideTriggerCompileRun
+      delete window.__ideToggleTerminalPanel
+    }
   }, [])
 
   const handleRefresh = () => {
