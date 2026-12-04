@@ -2,7 +2,7 @@ import React, { useState } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
 import { authAPI } from '../services/api'
 import useAuthStore from '../store/authStore'
-import { Lock, Mail, ArrowRight, Bot, AlertCircle, ShieldCheck, Zap } from 'lucide-react'
+import { Lock, Mail, ArrowRight, Bot, AlertCircle, ShieldCheck } from 'lucide-react'
 
 export default function LoginPage() {
   const navigate = useNavigate()
@@ -43,11 +43,6 @@ export default function LoginPage() {
   const handleSubmit = (e) => {
     e.preventDefault()
     handleLoginWithCredentials(formData.email, formData.password)
-  }
-
-  const handleDemoJWTLogin = () => {
-    setFormData({ email: 'dev@example.com', password: 'password123' })
-    handleLoginWithCredentials('dev@example.com', 'password123')
   }
 
   return (
@@ -122,22 +117,6 @@ export default function LoginPage() {
           >
             {loading ? 'Authenticating with JWT...' : 'Sign In with JWT'}
             <ArrowRight size={14} />
-          </button>
-
-          <div className="relative flex py-1 items-center">
-            <div className="flex-grow border-t border-ide-border/60"></div>
-            <span className="flex-shrink mx-3 text-[10px] text-ide-text/40 uppercase font-semibold">Demo Access</span>
-            <div className="flex-grow border-t border-ide-border/60"></div>
-          </div>
-
-          <button
-            type="button"
-            onClick={handleDemoJWTLogin}
-            disabled={loading}
-            className="w-full py-2 bg-ide-green/15 hover:bg-ide-green/25 border border-ide-green/30 text-ide-green rounded-xl text-xs font-semibold flex items-center justify-center gap-2 transition-colors cursor-pointer"
-          >
-            <Zap size={14} />
-            <span>1-Click Instant Demo Login (dev@example.com)</span>
           </button>
         </form>
 

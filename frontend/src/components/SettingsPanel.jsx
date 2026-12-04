@@ -6,18 +6,16 @@ import { checkHealth, authAPI } from '../services/api'
 import {
   Settings,
   Cpu,
-  Shield,
   Database,
   Check,
   RefreshCw,
   LogOut,
-  Palette,
 } from 'lucide-react'
 
 export default function SettingsPanel() {
   const navigate = useNavigate()
-  const { aiModel, aiTemperature, setAiTemperature } = useStore()
-  const { user, isAuthenticated, logout } = useAuthStore()
+  const { aiModel, aiTemperature } = useStore()
+  const { logout } = useAuthStore()
 
   const handleSignOut = async () => {
     try {
@@ -133,37 +131,7 @@ export default function SettingsPanel() {
           </div>
         </div>
 
-        {/* 2. UI Theme & Visual Styling */}
-        <div className="space-y-2">
-          <div className="flex items-center gap-1.5 text-ide-text-bright font-semibold">
-            <Palette size={13} className="text-ide-accent" />
-            <span>UI Theme & Appearance</span>
-          </div>
-          <div className="p-2.5 bg-ide-panel rounded-xl border border-ide-border space-y-2">
-            <div className="flex items-center justify-between">
-              <span className="text-ide-text/70 text-[11px]">Active Theme</span>
-              <span className="px-2 py-0.5 rounded text-[10px] font-bold bg-ide-accent/15 text-ide-accent border border-ide-accent/30 flex items-center gap-1">
-                <span className="w-1.5 h-1.5 rounded-full bg-ide-accent animate-pulse"></span>
-                Cyberpunk Matrix
-              </span>
-            </div>
-            <div className="flex items-center justify-between text-[10px] text-ide-text/60">
-              <span>Palette Accent</span>
-              <div className="flex items-center gap-1.5 font-mono text-[10px]">
-                <span className="w-3.5 h-3.5 rounded-full bg-[#0a0e14] border border-ide-border" title="Obsidian #0a0e14"></span>
-                <span className="w-3.5 h-3.5 rounded-full bg-[#00ff88]" title="Neon Emerald #00ff88"></span>
-                <span className="w-3.5 h-3.5 rounded-full bg-[#39bae6]" title="Cyber Cyan #39bae6"></span>
-                <span className="w-3.5 h-3.5 rounded-full bg-[#ffb454]" title="Amber #ffb454"></span>
-                <span className="w-3.5 h-3.5 rounded-full bg-[#ff3366]" title="Crimson #ff3366"></span>
-              </div>
-            </div>
-            <p className="text-[10px] text-ide-text/50 italic pt-1 border-t border-ide-border/50">
-              High-contrast terminal aesthetic with glowing matrix emerald indicators and obsidian slate panels.
-            </p>
-          </div>
-        </div>
-
-        {/* 3. System & Connectivity Status */}
+        {/* 2. System & Connectivity Status */}
         <div className="space-y-2">
           <div className="flex items-center justify-between">
             <div className="flex items-center gap-1.5 text-ide-text-bright font-semibold">
@@ -203,37 +171,15 @@ export default function SettingsPanel() {
           </div>
         </div>
 
-        {/* 3. User Profile & Session */}
-        <div className="space-y-2">
-          <div className="flex items-center gap-1.5 text-ide-text-bright font-semibold">
-            <Shield size={13} className="text-ide-purple" />
-            <span>Developer Session</span>
-          </div>
-          <div className="p-2.5 bg-ide-panel rounded-xl border border-ide-border space-y-2">
-            {isAuthenticated ? (
-              <div>
-                <p className="font-semibold text-ide-text-bright truncate">{user?.name || 'Developer'}</p>
-                <p className="text-[10px] text-ide-text/50 truncate mb-2">{user?.email}</p>
-                <button
-                  onClick={handleSignOut}
-                  className="w-full flex items-center justify-center gap-1.5 py-1.5 bg-ide-red/15 hover:bg-ide-red/25 text-ide-red rounded-lg transition-colors cursor-pointer font-medium"
-                >
-                  <LogOut size={12} />
-                  <span>Sign Out</span>
-                </button>
-              </div>
-            ) : (
-              <div>
-                <p className="text-[10px] text-ide-text/60 mb-2">You are currently in guest developer mode.</p>
-                <a
-                  href="/login"
-                  className="w-full block text-center py-1.5 bg-ide-accent/20 hover:bg-ide-accent/30 text-ide-accent rounded-lg font-medium transition-colors cursor-pointer"
-                >
-                  Sign In with JWT
-                </a>
-              </div>
-            )}
-          </div>
+        {/* Sign Out Button */}
+        <div className="pt-1">
+          <button
+            onClick={handleSignOut}
+            className="w-full flex items-center justify-center gap-1.5 py-2 bg-ide-red/15 hover:bg-ide-red/25 border border-ide-red/30 text-ide-red rounded-xl transition-colors cursor-pointer font-semibold text-xs"
+          >
+            <LogOut size={13} />
+            <span>Sign Out</span>
+          </button>
         </div>
       </div>
     </div>
