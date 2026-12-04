@@ -812,6 +812,7 @@ export default function AIAssistant() {
       })
       setGeneratedDoc(res.data)
       setDocSaved(true)
+      window.dispatchEvent(new CustomEvent('docs-updated'))
     } catch (err) {
       console.error(err)
     } finally {
@@ -1796,6 +1797,7 @@ export default function AIAssistant() {
                       if (docId) {
                         try {
                           await docAPI.deleteDoc(docId)
+                          window.dispatchEvent(new CustomEvent('docs-updated'))
                         } catch (err) {
                           console.error('Failed to delete doc:', err)
                         }

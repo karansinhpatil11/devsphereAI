@@ -369,6 +369,11 @@ export default function CodeEditor({ tabId }) {
             <option value="java" className="bg-ide-bg text-ide-text">Java</option>
             <option value="python" className="bg-ide-bg text-ide-text">Python</option>
             <option value="javascript" className="bg-ide-bg text-ide-text">JavaScript</option>
+            {!['c', 'cpp', 'java', 'python', 'javascript'].includes(editorLang) && (
+              <option value={editorLang} className="bg-ide-bg text-ide-text">
+                {String(editorLang || 'text').toUpperCase()}
+              </option>
+            )}
           </select>
           <span className="text-[10px] text-ide-text/40">({lines.length} lines)</span>
           {saved && (

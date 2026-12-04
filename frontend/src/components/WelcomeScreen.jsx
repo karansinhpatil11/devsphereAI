@@ -38,6 +38,17 @@ export default function WelcomeScreen() {
   const [fileNameInput, setFileNameInput] = useState('')
   const folderInputRef = useRef(null)
 
+  React.useEffect(() => {
+    const onKeyDown = (e) => {
+      if (e.ctrlKey && e.altKey && e.key.toLowerCase() === 'n') {
+        e.preventDefault()
+        setShowNewFileInput(true)
+      }
+    }
+    window.addEventListener('keydown', onKeyDown)
+    return () => window.removeEventListener('keydown', onKeyDown)
+  }, [])
+
   const handleOpenFolder = async () => {
     try {
       if (window.showDirectoryPicker) {

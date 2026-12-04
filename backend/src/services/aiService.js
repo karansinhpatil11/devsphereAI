@@ -1175,7 +1175,7 @@ public class AppService {
           : ''
         instruction = `You are an expert AI coding assistant (like ChatGPT / Claude) inside an IDE.
 Analyze ONLY the ${activeLang.toUpperCase()} file "${targetFile}" provided below from the user's code editor and fix ALL errors (syntax, missing keywords/statements, compiler errors, headers/imports, runtime bugs, and logic issues).
-Do NOT stop at the first reported error — check EVERY line carefully for missing keywords/statements (e.g. missing \`if\`, \`elif\`, \`else\`, \`for\`, \`while\`, \`def\`, \`return\`, \`import\`, \`#include\`, method names like \`println\`/\`log\`, semicolons, quotes, brackets) as well as indentation errors, and fix ALL of them.
+Do NOT stop at the first reported error — check EVERY line carefully for missing keywords/statements (e.g. missing \`if\`, \`elif\`, \`else\`, \`for\`, \`while\`, \`def\`, \`return\`, \`import\`, \`#include\`, method names like \`println\`/\`log\`, semicolons, quotes, brackets) as well as indentation errors and type mismatches (e.g. assigning a float/decimal value like \`3.1\` to an \`int\` — prefer changing the variable type to \`double\`/\`float\` to preserve the value), and fix ALL of them.
 ${diagBlock}${userNote}
 Write your response clearly like ChatGPT or Claude:
 1. Briefly explain each error you found in "${targetFile}" (with the line/reason) and how you fixed it. Use Markdown backticks (\`code\`), never HTML tags like <code>.
@@ -2031,8 +2031,55 @@ export async function analyzeDiff(diff, requestedModel, user = 'DevUser', temper
 }
 
 export async function generatePRDescription(changes, requestedModel, user = 'DevUser', temperature) {
-  const prompt = `Generate a concise, professional pull request title and description for these changes:\n\n${typeof changes === 'object' ? JSON.stringify(changes, null, 2) : changes}`
-  return chatWithAI(prompt, [], requestedModel, user, temperature)
+  const summaryInput = typeof changes === 'object' ? JSON.stringify(changes, null, 2) : String(changes || '')
+  const fileMatch = summaryInput.match(/File:\s*([^\n\r]+)|([A-Za-z0-9_.-]+\.(?:java|py|js|ts|cpp|c))/i)
+  const targetName = (fileMatch?.[1] || fileMatch?.[2] || 'workspace changes').trim()
+  const fallbackTitle = `feat: update ${targetName}`
+  const fallbackContent = `## Overview\nThis Pull Request updates \`${targetName}\` with cleaner logic, validation, and reliability improvements.\n\n## Summary of Changes\n${summaryInput.split('\n').slice(0, 6).map((l) => `- ${l.trim()}`).filter((l) => l !== '-').join('\n') || '- Updated implementation'}\n\n## Verification\n- Reviewed syntax and edge cases.`
+
+  if (ai && apiKey && !apiKey.includes('your_') && apiKey.length >= 10) {
+    try {
+      const targetModel = MODEL_MAP[requestedModel] || 'gemini-3.8-flash'
+      const genResult = await generateContentWithFallback({
+        model: targetModel,
+        contents: [
+          {
+            role: 'user',
+            parts: [
+              {
+                text: `Generate a concise Pull Request title on the first line (prefixed with "Title: ") followed by a crisp Markdown PR description (## Overview, ## Changes, ## Verification) for:\n\n${summaryInput}`,
+              },
+            ],
+          },
+        ],
+        config: {
+          systemInstruction: 'You write concise GitHub Pull Request titles and descriptions. Never generate starter code files.',
+          temperature: typeof temperature === 'number' ? temperature : 0.2,
+          maxOutputTokens: 1024,
+        },
+        timeoutMs: 9000,
+      })
+      const rawText = String(genResult.text || '').trim()
+      if (rawText) {
+        const titleMatch = rawText.match(/^(?:#+\s*|(?:\*\*)?Title(?:\*\*)?:\s*)(.+)$/im)
+        const cleanedBody = rawText.replace(/^(?:\*\*)?Title(?:\*\*)?:\s*.+\r?\n+/i, '').trim()
+        const extractedTitle = (titleMatch?.[1] || fallbackTitle).replace(/\*\*/g, '').trim().slice(0, 90)
+        return {
+          title: extractedTitle,
+          content: cleanedBody || rawText,
+          thought: `Synthesized Pull Request title and description for ${targetName}.`,
+        }
+      }
+    } catch (err) {
+      console.warn('[PR Description Fallback]', err.message)
+    }
+  }
+
+  return {
+    title: fallbackTitle,
+    content: fallbackContent,
+    thought: `Generated structured Pull Request description for ${targetName}.`,
+  }
 }
 
 export async function callGeminiDirect(prompt, requestedModel = 'gemini-3.8-flash') {

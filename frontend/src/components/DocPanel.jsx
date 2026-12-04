@@ -80,6 +80,12 @@ export default function DocPanel() {
     fetchDocs(search)
   }, [search])
 
+  useEffect(() => {
+    const handleSync = () => fetchDocs(search)
+    window.addEventListener('docs-updated', handleSync)
+    return () => window.removeEventListener('docs-updated', handleSync)
+  }, [search])
+
   const handleAiGenerate = async (docType) => {
     setGeneratingAi(true)
     setShowAiMenu(false)
@@ -88,9 +94,10 @@ export default function DocPanel() {
         docType,
         saveToDocs: true,
       })
-      await fetchDocs()
+      await fetchDocs(search)
       if (res.data) {
         setSelectedDoc({
+          id: res.data.savedId || res.data.id,
           title: res.data.title,
           category: res.data.category,
           content: res.data.content,
