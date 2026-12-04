@@ -38,16 +38,35 @@ api.interceptors.response.use(
       }
       orig._retry = true; isRefreshing = true
       try {
-        const res = await api.post('/auth/refresh')
-        const newToken = res.data.accessToken
         const stored = JSON.parse(localStorage.getItem('auth-storage') || '{}')
-        if (stored.state) { stored.state.accessToken = newToken; localStorage.setItem('auth-storage', JSON.stringify(stored)) }
+        const refreshToken = stored?.state?.refreshToken
+        const res = await api.post('/auth/refresh', refreshToken ? { refreshToken } : {})
+        const newToken = res.data.accessToken
+        const newRefreshToken = res.data.refreshToken
+        if (stored.state) {
+          stored.state.accessToken = newToken
+          if (newRefreshToken) stored.state.refreshToken = newRefreshToken
+          localStorage.setItem('auth-storage', JSON.stringify(stored))
+        }
         queue.forEach(({ resolve }) => resolve(newToken)); queue = []
         orig.headers.Authorization = `Bearer ${newToken}`
         return api(orig)
       } catch (e) {
         queue.forEach(({ reject }) => reject(e)); queue = []
-        localStorage.removeItem('auth-storage')
+        try {
+          const stored = JSON.parse(localStorage.getItem('auth-storage') || '{}')
+          if (stored.state) {
+            stored.state.user = null
+            stored.state.accessToken = null
+            stored.state.refreshToken = null
+            stored.state.isAuthenticated = false
+            localStorage.setItem('auth-storage', JSON.stringify(stored))
+          } else {
+            localStorage.removeItem('auth-storage')
+          }
+        } catch {
+          localStorage.removeItem('auth-storage')
+        }
         window.location.href = '/login'
         return Promise.reject(e)
       } finally { isRefreshing = false }
@@ -56,11 +75,25 @@ api.interceptors.response.use(
   }
 )
 
+const getStoredRefreshToken = () => {
+  try {
+    return JSON.parse(localStorage.getItem('auth-storage') || '{}')?.state?.refreshToken || null
+  } catch {
+    return null
+  }
+}
+
 export const authAPI = {
   register: (data) => api.post('/auth/register', data),
   login: (data) => api.post('/auth/login', data),
-  logout: () => api.post('/auth/logout'),
-  refresh: () => api.post('/auth/refresh'),
+  logout: () => {
+    const refreshToken = getStoredRefreshToken()
+    return api.post('/auth/logout', refreshToken ? { refreshToken } : {})
+  },
+  refresh: () => {
+    const refreshToken = getStoredRefreshToken()
+    return api.post('/auth/refresh', refreshToken ? { refreshToken } : {})
+  },
   me: () => api.get('/auth/me'),
 }
 

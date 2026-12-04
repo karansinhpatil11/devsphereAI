@@ -2,19 +2,33 @@ import React, { useState } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
 import { authAPI } from '../services/api'
 import useAuthStore from '../store/authStore'
-import { Lock, Mail, ArrowRight, Bot, AlertCircle, ShieldCheck } from 'lucide-react'
+import { saveBrowserCredential } from '../utils/credentialHelper'
+import { Lock, Mail, ArrowRight, Bot, AlertCircle, ShieldCheck, X } from 'lucide-react'
 
 export default function LoginPage() {
   const navigate = useNavigate()
-  const { login } = useAuthStore()
+  const {
+    login,
+    savedEmail,
+    savedAccounts = [],
+    rememberMe: storedRememberMe,
+    setRememberMe: persistRememberMe,
+    removeSavedAccount,
+  } = useAuthStore()
 
-  const [formData, setFormData] = useState({ email: '', password: '' })
+  const [formData, setFormData] = useState({ email: savedEmail || '', password: '' })
+  const [rememberMe, setRememberMe] = useState(storedRememberMe ?? true)
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState('')
 
   const handleChange = (e) => {
     setFormData({ ...formData, [e.target.name]: e.target.value })
     if (error) setError('')
+  }
+
+  const handleToggleRemember = (checked) => {
+    setRememberMe(checked)
+    persistRememberMe(checked)
   }
 
   const handleLoginWithCredentials = async (email, password) => {
@@ -26,12 +40,20 @@ export default function LoginPage() {
     setLoading(true)
     setError('')
     try {
+      const cleanEmail = email.trim()
       const res = await authAPI.login({
-        email: email.trim(),
+        email: cleanEmail,
         password: password,
       })
-      // Store JWT token & authenticated user in localStorage
-      login(res.data.user, res.data.accessToken)
+      // Store JWT tokens, authenticated user & remembered account metadata in localStorage
+      login(res.data.user, res.data.accessToken, res.data.refreshToken, rememberMe)
+      if (rememberMe) {
+        await saveBrowserCredential({
+          email: res.data.user?.email || cleanEmail,
+          password,
+          name: res.data.user?.name,
+        })
+      }
       navigate('/')
     } catch (err) {
       setError(err.response?.data?.error || 'Authentication failed. Please verify your credentials.')
@@ -75,6 +97,45 @@ export default function LoginPage() {
           </div>
         )}
 
+        {/* Remembered Accounts */}
+        {savedAccounts.length > 0 && (
+          <div className="mb-4">
+            <p className="text-[11px] font-medium text-ide-text/60 mb-1.5">Saved Accounts</p>
+            <div className="flex flex-wrap gap-1.5">
+              {savedAccounts.map((acc) => (
+                <div
+                  key={acc.email}
+                  className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg border text-[11px] transition-colors ${
+                    formData.email.toLowerCase() === acc.email.toLowerCase()
+                      ? 'bg-ide-accent/15 border-ide-accent/50 text-ide-text-bright'
+                      : 'bg-ide-bg border-ide-border text-ide-text/80 hover:border-ide-accent/40'
+                  }`}
+                >
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setFormData((prev) => ({ ...prev, email: acc.email }))
+                      if (error) setError('')
+                    }}
+                    className="cursor-pointer truncate max-w-[180px]"
+                    title={acc.email}
+                  >
+                    {acc.name ? `${acc.name} (${acc.email})` : acc.email}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => removeSavedAccount(acc.email)}
+                    className="text-ide-text/40 hover:text-ide-red cursor-pointer"
+                    aria-label={`Remove ${acc.email}`}
+                  >
+                    <X size={12} />
+                  </button>
+                </div>
+              ))}
+            </div>
+          </div>
+        )}
+
         <form onSubmit={handleSubmit} className="space-y-4">
           <div>
             <label className="block text-xs font-medium text-ide-text/70 mb-1.5">Email Address</label>
@@ -109,6 +170,18 @@ export default function LoginPage() {
               />
             </div>
           </div>
+
+          <label className="flex items-start gap-2 text-[11px] text-ide-text/75 cursor-pointer select-none">
+            <input
+              type="checkbox"
+              checked={rememberMe}
+              onChange={(e) => handleToggleRemember(e.target.checked)}
+              className="mt-0.5 rounded border-ide-border accent-ide-accent cursor-pointer"
+            />
+            <span>
+              Keep me signed in & remember email in local storage for future sessions
+            </span>
+          </label>
 
           <button
             type="submit"

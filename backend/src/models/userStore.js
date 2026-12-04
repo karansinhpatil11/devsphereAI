@@ -1,6 +1,7 @@
 // In-memory user store (replace with MongoDB/PostgreSQL in production)
 const users = new Map()
 const refreshTokenStore = new Set()
+const revokedRefreshTokens = new Set()
 
 export function createUser({ id, email, password, name, avatar, provider, providerId }) {
   const user = {
@@ -30,7 +31,15 @@ export function findUserByProvider(provider, providerId) {
   return null
 }
 export const updateUser = (id, updates) => { const u = users.get(id); if (!u) return null; const updated = {...u,...updates}; users.set(id,updated); return updated }
-export const saveRefreshToken = (token) => refreshTokenStore.add(token)
-export const isRefreshTokenValid = (token) => refreshTokenStore.has(token)
-export const revokeRefreshToken = (token) => refreshTokenStore.delete(token)
+export const saveRefreshToken = (token) => {
+  if (!token) return
+  revokedRefreshTokens.delete(token)
+  refreshTokenStore.add(token)
+}
+export const isRefreshTokenValid = (token) => Boolean(token) && !revokedRefreshTokens.has(token)
+export const revokeRefreshToken = (token) => {
+  if (!token) return
+  refreshTokenStore.delete(token)
+  revokedRefreshTokens.add(token)
+}
 export { users, refreshTokenStore as refreshTokens }

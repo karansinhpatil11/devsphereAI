@@ -2,13 +2,15 @@ import React, { useState } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
 import { authAPI } from '../services/api'
 import useAuthStore from '../store/authStore'
+import { saveBrowserCredential } from '../utils/credentialHelper'
 import { Lock, Mail, User, ArrowRight, Bot, AlertCircle, Github } from 'lucide-react'
 
 export default function SignupPage() {
   const navigate = useNavigate()
-  const { login } = useAuthStore()
+  const { login, rememberMe: storedRememberMe, setRememberMe: persistRememberMe } = useAuthStore()
 
   const [formData, setFormData] = useState({ name: '', email: '', password: '' })
+  const [rememberMe, setRememberMe] = useState(storedRememberMe ?? true)
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState('')
 
@@ -32,12 +34,21 @@ export default function SignupPage() {
     setLoading(true)
     setError('')
     try {
+      const cleanEmail = formData.email.trim()
+      const cleanName = formData.name.trim()
       const res = await authAPI.register({
-        name: formData.name.trim(),
-        email: formData.email.trim(),
+        name: cleanName,
+        email: cleanEmail,
         password: formData.password,
       })
-      login(res.data.user, res.data.accessToken)
+      login(res.data.user, res.data.accessToken, res.data.refreshToken, rememberMe)
+      if (rememberMe) {
+        await saveBrowserCredential({
+          email: res.data.user?.email || cleanEmail,
+          password: formData.password,
+          name: res.data.user?.name || cleanName,
+        })
+      }
       navigate('/')
     } catch (err) {
       setError(err.response?.data?.error || 'Registration failed. Please try again.')
@@ -121,6 +132,21 @@ export default function SignupPage() {
               />
             </div>
           </div>
+
+          <label className="flex items-start gap-2 text-[11px] text-ide-text/75 cursor-pointer select-none">
+            <input
+              type="checkbox"
+              checked={rememberMe}
+              onChange={(e) => {
+                setRememberMe(e.target.checked)
+                persistRememberMe(e.target.checked)
+              }}
+              className="mt-0.5 rounded border-ide-border accent-ide-accent cursor-pointer"
+            />
+            <span>
+              Keep me signed in & remember email in local storage for future sessions
+            </span>
+          </label>
 
           <button
             type="submit"

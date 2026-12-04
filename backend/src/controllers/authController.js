@@ -1,7 +1,8 @@
 import { registerUser, loginUser, generateTokens, verifyAndRotateRefreshToken, sanitizeUser } from '../services/authService.js'
 import { revokeRefreshToken } from '../models/userStore.js'
 
-const COOKIE_OPTS = { httpOnly: true, secure: process.env.NODE_ENV === 'production', sameSite: 'lax', maxAge: 7*24*60*60*1000 }
+const isProd = process.env.NODE_ENV === 'production'
+const COOKIE_OPTS = { httpOnly: true, secure: isProd, sameSite: isProd ? 'none' : 'lax', maxAge: 7 * 24 * 60 * 60 * 1000 }
 
 export async function register(req, res) {
   try {
@@ -11,7 +12,11 @@ export async function register(req, res) {
     const user = await registerUser({ email, password, name })
     const tokens = generateTokens(user)
     res.cookie('refreshToken', tokens.refreshToken, COOKIE_OPTS)
-    return res.status(201).json({ user: sanitizeUser(user), accessToken: tokens.accessToken })
+    return res.status(201).json({
+      user: sanitizeUser(user),
+      accessToken: tokens.accessToken,
+      refreshToken: tokens.refreshToken,
+    })
   } catch (err) {
     if (err.message.includes('already registered')) return res.status(409).json({ error: err.message })
     console.error('[Register]', err); return res.status(500).json({ error: 'Registration failed' })
@@ -25,14 +30,18 @@ export async function login(req, res) {
     const user = await loginUser({ email, password })
     const tokens = generateTokens(user)
     res.cookie('refreshToken', tokens.refreshToken, COOKIE_OPTS)
-    return res.json({ user: sanitizeUser(user), accessToken: tokens.accessToken })
+    return res.json({
+      user: sanitizeUser(user),
+      accessToken: tokens.accessToken,
+      refreshToken: tokens.refreshToken,
+    })
   } catch (err) { return res.status(401).json({ error: err.message }) }
 }
 
 export function logout(req, res) {
-  const rt = req.cookies?.refreshToken
+  const rt = req.cookies?.refreshToken || req.body?.refreshToken
   if (rt) revokeRefreshToken(rt)
-  res.clearCookie('refreshToken')
+  res.clearCookie('refreshToken', { httpOnly: true, secure: COOKIE_OPTS.secure, sameSite: COOKIE_OPTS.sameSite })
   return res.json({ message: 'Logged out successfully' })
 }
 
@@ -42,9 +51,9 @@ export async function refresh(req, res) {
     if (!rt) return res.status(401).json({ error: 'No refresh token' })
     const tokens = await verifyAndRotateRefreshToken(rt)
     res.cookie('refreshToken', tokens.refreshToken, COOKIE_OPTS)
-    return res.json({ accessToken: tokens.accessToken })
+    return res.json({ accessToken: tokens.accessToken, refreshToken: tokens.refreshToken })
   } catch (err) {
-    res.clearCookie('refreshToken')
+    res.clearCookie('refreshToken', { httpOnly: true, secure: COOKIE_OPTS.secure, sameSite: COOKIE_OPTS.sameSite })
     return res.status(401).json({ error: err.message })
   }
 }
