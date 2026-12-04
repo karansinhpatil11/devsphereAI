@@ -518,6 +518,7 @@ export default function AIAssistant() {
   const [githubActionLoading, setGithubActionLoading] = useState(false)
   const [githubActionResult, setGithubActionResult] = useState(null)
   const [activeGitHubRepo, setActiveGitHubRepo] = useState('devsphereAI')
+  const [activeGitHubOwner, setActiveGitHubOwner] = useState('')
   const [importRepoInput, setImportRepoInput] = useState('')
   const [importedRepos, setImportedRepos] = useState([])
   const [commitsList, setCommitsList] = useState(null)
@@ -795,14 +796,14 @@ export default function AIAssistant() {
   // ── 4. GitHub Features (Import Repos, View Commits, AI Code Review, Repo Insights, Create Pull Request) ──
   useEffect(() => {
     if (activeMode === 'github') {
-      fetchInsights(activeGitHubRepo)
+      fetchInsights(activeGitHubRepo, activeGitHubOwner)
     }
   }, [activeMode])
 
-  const fetchInsights = async (repoName = activeGitHubRepo) => {
+  const fetchInsights = async (repoName = activeGitHubRepo, repoOwner = activeGitHubOwner) => {
     setLoadingInsights(true)
     try {
-      const res = await githubAPI.getInsights(repoName || 'devsphereAI')
+      const res = await githubAPI.getInsights(repoName || 'devsphereAI', repoOwner || undefined)
       setRepoInsights(res.data)
     } catch (err) {
       console.error(err)
@@ -824,11 +825,13 @@ export default function AIAssistant() {
       const res = await githubAPI.importRepo(payload)
       const imported = res.data || {}
       const repoName = imported.name || raw.split('/').pop()?.replace(/\.git$/, '') || 'imported-repo'
+      const repoOwner = imported.full_name?.includes('/') ? imported.full_name.split('/')[0] : ''
       setImportedRepos((prev) => [imported, ...prev.filter((r) => r.name !== repoName)])
       setActiveGitHubRepo(repoName)
+      setActiveGitHubOwner(repoOwner)
       setImportRepoInput('')
       setCommitsList(null)
-      await fetchInsights(repoName)
+      await fetchInsights(repoName, repoOwner)
       setGithubActionResult({
         type: 'repo_imported',
         title: `Imported Repository: ${imported.full_name || repoName}`,
@@ -846,10 +849,14 @@ export default function AIAssistant() {
   }
 
   // Feature 2: View Commits
-  const handleViewCommits = async (repoName = activeGitHubRepo) => {
+  const handleViewCommits = async (repoName = activeGitHubRepo, repoOwner = activeGitHubOwner) => {
     setLoadingCommits(true)
     try {
-      const res = await githubAPI.getCommits(repoName || 'devsphereAI', repoInsights?.stats?.defaultBranch || 'main')
+      const res = await githubAPI.getCommits(
+        repoName || 'devsphereAI',
+        repoInsights?.stats?.defaultBranch || 'main',
+        repoOwner || undefined
+      )
       setCommitsList(Array.isArray(res.data) ? res.data : [])
     } catch (err) {
       setGithubActionResult({
@@ -932,6 +939,7 @@ export default function AIAssistant() {
     setGithubActionLoading(true)
     try {
       const res = await githubAPI.createPR({
+        owner: activeGitHubOwner || undefined,
         repo: activeGitHubRepo || 'devsphereAI',
         title: prFormData.title,
         body: prFormData.body,
@@ -1942,9 +1950,11 @@ export default function AIAssistant() {
                       key={repo.id || repo.name}
                       type="button"
                       onClick={() => {
+                        const nextOwner = repo.full_name?.includes('/') ? repo.full_name.split('/')[0] : ''
                         setActiveGitHubRepo(repo.name)
+                        setActiveGitHubOwner(nextOwner)
                         setCommitsList(null)
-                        fetchInsights(repo.name)
+                        fetchInsights(repo.name, nextOwner)
                       }}
                       className={`px-2 py-0.5 rounded text-[10px] font-mono border cursor-pointer transition-colors ${
                         activeGitHubRepo === repo.name

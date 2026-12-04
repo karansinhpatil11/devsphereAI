@@ -90,12 +90,12 @@ export const githubAPI = {
   getPRDiff: (repo, number) => api.get(`/github/prs/${repo}/${number}/diff`),
   getFile: (repo, path, ref) => api.get(`/github/file/${repo}?path=${encodeURIComponent(path)}&ref=${ref || 'main'}`),
   getTree: (repo, branch) => api.get(`/github/tree/${repo}?branch=${branch || 'main'}`),
-  getCommits: (repo, branch) => api.get(`/github/commits/${repo}?branch=${branch || 'main'}`),
+  getCommits: (repo, branch, owner) => api.get(`/github/commits/${repo}?branch=${branch || 'main'}${owner ? `&owner=${encodeURIComponent(owner)}` : ''}`),
   getIssues: (repo, state) => api.get(`/github/issues/${repo}?state=${state || 'open'}`),
   createIssue: (repo, data) => api.post(`/github/issues/${repo}`, data),
   createPR: (data) => api.post('/github/create-pr', data),
   importRepo: (data) => api.post('/github/import-repo', data),
-  getInsights: (repo) => api.get(`/github/insights/${repo}`),
+  getInsights: (repo, owner) => api.get(`/github/insights/${repo}${owner ? `?owner=${encodeURIComponent(owner)}` : ''}`),
 }
 
 export const taskAPI = {
