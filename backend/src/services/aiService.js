@@ -372,9 +372,18 @@ function getFallbackResponse(message, mcpToolResult = null, mcpToolUsed = null, 
     }
   }
 
-  // 2. File Creation Intent Fallback
-  const fileCreateMatch = message.match(/(?:create|make|write|generate|new|build)?\s*(?:a\s+)?(?:simple\s+)?(?:new\s+)?(?:file\s+)?([a-zA-Z0-9_\-\.]+\.(?:java|py|js|cpp|c))\b/i)
-  const hasCreateFileKeyword = /\b(create|make|write|generate|build|new)\b/i.test(lower) && /\b(file|script|class|program|code)\b/i.test(lower)
+  // 2. File Creation Intent Fallback (must be an explicit creation request, never bug fixing)
+  const isFixRequest =
+    /\b(?:fix|repair|heal|resolve|patch|solve|correct|debug|wrong|broken|failing)\b/i.test(lower) ||
+    /\bit\s+fix\b/i.test(lower) ||
+    /\b(?:give|suggest|write|provide|show)\s+(?:the\s+)?(?:right|correct|fixed|working)\s+code\b/i.test(lower)
+  const hasExplicitCreateVerb =
+    /\b(?:create|make|new|generate|build)\b/i.test(lower) ||
+    /\bwrite\s+(?:a\s+)?(?:simple\s+)?(?:new\s+)?(?:file|program|script|class|code)\b/i.test(lower)
+  const fileCreateMatch = !isFixRequest && hasExplicitCreateVerb
+    ? message.match(/\b([a-zA-Z0-9_\-\.]+\.(?:java|py|js|cpp|c))\b/i)
+    : null
+  const hasCreateFileKeyword = !isFixRequest && hasExplicitCreateVerb && /\b(file|script|class|program|code)\b/i.test(lower)
 
   if (fileCreateMatch || hasCreateFileKeyword) {
     let fileName = fileCreateMatch ? fileCreateMatch[1] : null
@@ -411,15 +420,26 @@ function getFallbackResponse(message, mcpToolResult = null, mcpToolUsed = null, 
     const lang = context.activeLang || 'java'
     const file = context.activeFile || 'active_file'
 
-    if (lower.includes('bug') || lower.includes('fix') || lower.includes('error') || lower.includes('issue') || lower.includes('why') || lower.includes('not running')) {
-      const fixedResult = generateLocalCodingResult('fix_bugs', code, lang, file, `Fix ${file}`)
+    if (
+      lower.includes('bug') ||
+      lower.includes('fix') ||
+      lower.includes('error') ||
+      lower.includes('issue') ||
+      lower.includes('wrong') ||
+      lower.includes('correct') ||
+      lower.includes('solve') ||
+      lower.includes('debug') ||
+      lower.includes('why') ||
+      lower.includes('not running') ||
+      lower.includes('right code')
+    ) {
+      const fixedResult = applyComprehensiveLocalFixes(code, lang, file)
       return {
-        thought: `Analyzed user's active code in ${file} and generated targeted bug fixes.`,
-        content: `I reviewed your code in \`${file}\`:\n\n${fixedResult.content}\n\nHere is the corrected code ready to execute:`,
+        thought: fixedResult.thought || `Analyzed active code in ${file} and generated targeted bug fixes.`,
+        content: `${fixedResult.content}\n\nClick **⚡ Apply Fix** below to apply the corrected code to \`${file}\`:`,
         code: fixedResult.code,
-        codeLanguage: lang,
-        targetFile: file,
-        fileAction: 'modified',
+        codeLanguage: fixedResult.codeLanguage || normalizeSupportedLanguage(lang, file),
+        targetFile: fixedResult.targetFile || file,
         actions: ['Apply Code', 'Save New'],
       }
     }
@@ -516,35 +536,48 @@ function getFallbackResponse(message, mcpToolResult = null, mcpToolUsed = null, 
 function parseGeminiOutput(raw) {
   if (!raw) return { content: '' }
 
+  const normalizeMarkdownText = (txt) =>
+    String(txt || '').replace(/<\/?code>/gi, '`')
+
   try {
     const direct = JSON.parse(raw)
-    if (direct && (direct.content || direct.code)) return direct
+    if (direct && (direct.content || direct.code)) {
+      if (direct.content) direct.content = normalizeMarkdownText(direct.content)
+      if (direct.codeLanguage) direct.codeLanguage = normalizeSupportedLanguage(direct.codeLanguage)
+      return direct
+    }
   } catch { }
 
   const jsonMatch = raw.match(/```(?:json)?\s*\r?\n([\s\S]*?)\s*```/)
   if (jsonMatch) {
     try {
       const parsed = JSON.parse(jsonMatch[1])
-      if (parsed && (parsed.content || parsed.code)) return parsed
+      if (parsed && (parsed.content || parsed.code)) {
+        if (parsed.content) parsed.content = normalizeMarkdownText(parsed.content)
+        if (parsed.codeLanguage) parsed.codeLanguage = normalizeSupportedLanguage(parsed.codeLanguage)
+        return parsed
+      }
     } catch { }
   }
 
-  // Match all fenced code blocks (supports tags like c++, cpp, javascript, python, java, c)
+  // Match all fenced code blocks (supports tags like c++, cpp, javascript, js, python, py, java, c)
   const blockRegex = /```([^\r\n`]*)\r?\n([\s\S]*?)```/g
   const blocks = []
   let m
   while ((m = blockRegex.exec(raw)) !== null) {
     const tag = (m[1] || '').trim().toLowerCase()
     const body = (m[2] || '').trim()
-    if (body && tag !== 'json' && tag !== 'text') {
+    if (body && tag !== 'json' && tag !== 'text' && tag !== 'diff') {
       blocks.push({ full: m[0], tag, body })
     }
   }
 
   if (blocks.length > 0) {
-    // Prefer the longest non-empty code block (the full corrected source)
-    const primary = blocks.reduce((best, cur) => (cur.body.length >= best.body.length ? cur : best), blocks[0])
-    const lang = primary.tag === 'c++' ? 'cpp' : primary.tag || 'javascript'
+    // When multiple blocks appear (e.g. Before/After), prefer the last substantial block (the fixed code)
+    const longest = blocks.reduce((best, cur) => (cur.body.length >= best.body.length ? cur : best), blocks[0])
+    const lastBlock = blocks[blocks.length - 1]
+    const primary = lastBlock.body.length >= longest.body.length * 0.4 ? lastBlock : longest
+    const lang = primary.tag ? normalizeSupportedLanguage(primary.tag) : 'javascript'
     let content = raw.replace(primary.full, '').trim()
     // Strip trailing empty section headers / horizontal rules left behind after removing the code block
     content = content
@@ -552,14 +585,14 @@ function parseGeminiOutput(raw) {
       .replace(/(?:\n|\r\n|\s)*#{1,6}\s*[^\n]*(?:code|fixed|corrected|solution|file)[^\n]*\s*$/i, '')
       .trim()
     return {
-      content: content || 'Here is the corrected code with the detected issues resolved:',
+      content: normalizeMarkdownText(content) || 'Here is the corrected code with the detected issues resolved:',
       code: primary.body,
       codeLanguage: lang,
       actions: ['Apply Code', 'Create PR'],
     }
   }
 
-  return { content: raw }
+  return { content: normalizeMarkdownText(raw) }
 }
 
 /**
@@ -595,9 +628,46 @@ export async function chatWithAI(message, history = [], requestedModel, user = '
       }
     }
 
-    // 2. Direct File Creation Intent
-    const fileCreateMatch = message.match(/(?:create|make|write|generate|new|build)?\s*(?:a\s+)?(?:simple\s+)?(?:new\s+)?(?:file\s+)?([a-zA-Z0-9_\-\.]+\.(?:java|py|js|cpp|c))\b/i)
-    const hasCreateFileKeyword = /\b(create|make|write|generate|build|new)\b/i.test(lower) && /\b(file|script|class|program|code)\b/i.test(lower)
+    // 1.5. Active Code Bug-Fix Intent in Chat (use full compiler-verified codingAssistant pipeline)
+    const isFixIntent =
+      Boolean(context?.activeCode && context.activeCode.trim()) &&
+      (/\b(?:fix|repair|heal|resolve|patch|solve|correct|debug)\b/i.test(lower) ||
+        /\bit\s+fix\b/i.test(lower) ||
+        /\b(?:give|suggest|write|provide|show)\s+(?:the\s+)?(?:right|correct|fixed|working)\s+code\b/i.test(lower) ||
+        /\b(?:wrong|broken|syntax|compile)\s+(?:code|error)\b/i.test(lower)) &&
+      !/\bcreate\s+(?:pr|pull\s+request|issue|ticket)\b/i.test(lower) &&
+      !/\bcommit\b/i.test(lower)
+
+    if (isFixIntent) {
+      const fixRes = await codingAssistant({
+        action: 'fix_bugs',
+        code: context.activeCode,
+        language: context.activeLang || 'java',
+        filename: context.activeFile || '',
+        prompt: message,
+        model: requestedModel,
+        user,
+        temperature,
+      })
+      return {
+        thought: fixRes.thought,
+        content: `${fixRes.content || `Identified and resolved errors in \`${fixRes.targetFile || context.activeFile}\`.`}\n\nClick **⚡ Apply Fix** below to update \`${fixRes.targetFile || context.activeFile}\` in your Code Editor:`,
+        code: fixRes.code,
+        codeLanguage: fixRes.codeLanguage,
+        targetFile: fixRes.targetFile || context.activeFile,
+        actions: ['Apply Code', 'Save New'],
+      }
+    }
+
+    // 2. Direct File Creation Intent (must be an explicit create request, never bug fixing)
+    const hasExplicitCreateVerb =
+      /\b(?:create|make|new|generate|build)\b/i.test(lower) ||
+      /\bwrite\s+(?:a\s+)?(?:simple\s+)?(?:new\s+)?(?:file|program|script|class|code)\b/i.test(lower)
+    const hasFixWord = /\b(?:fix|repair|heal|resolve|patch|solve|correct|debug|wrong|broken)\b/i.test(lower)
+    const fileCreateMatch = !hasFixWord && hasExplicitCreateVerb
+      ? message.match(/\b([a-zA-Z0-9_\-\.]+\.(?:java|py|js|cpp|c))\b/i)
+      : null
+    const hasCreateFileKeyword = !hasFixWord && hasExplicitCreateVerb && /\b(file|script|class|program|code)\b/i.test(lower)
 
     if (fileCreateMatch || hasCreateFileKeyword) {
       let fileName = fileCreateMatch ? fileCreateMatch[1] : null
@@ -1021,12 +1091,15 @@ public class AppService {
         const diagBlock = preDiagnostics.length > 0
           ? `\nCompiler / Syntax Diagnostics Found:\n\`\`\`text\n${preDiagnostics.join('\n')}\n\`\`\`\n`
           : ''
+        const userNote = prompt && !/^scan .* suggest the corrected code/i.test(prompt)
+          ? `\nDeveloper Request: ${prompt}\n`
+          : ''
         instruction = `You are an expert AI coding assistant (like ChatGPT / Claude) inside an IDE.
-Analyze the ${activeLang.toUpperCase()} file "${targetFile}" from the user's code editor and fix ALL errors (syntax, missing keywords/statements, compiler errors, headers/imports, runtime bugs, and logic issues).
-${diagBlock}
+Analyze ONLY the ${activeLang.toUpperCase()} file "${targetFile}" provided below from the user's code editor and fix ALL errors (syntax, missing keywords/statements, compiler errors, headers/imports, runtime bugs, and logic issues).
+${diagBlock}${userNote}
 Write your response clearly like ChatGPT or Claude:
-1. Briefly explain each error you found in "${targetFile}" (with the line/reason) and how you fixed it.
-2. Then output ONE complete, clean, runnable ${activeLang} code block inside \`\`\`${activeLang}\n...\n\`\`\` containing the entire corrected file (never omit lines or use placeholders like "// rest of code").
+1. Briefly explain each error you found in "${targetFile}" (with the line/reason) and how you fixed it. Use Markdown backticks (\`code\`), never HTML tags like <code>.
+2. Output ONLY ONE complete, clean, runnable ${activeLang} code block inside \`\`\`${activeLang}\n...\n\`\`\` containing the entire corrected file (preserve the user's functions/classes/logic; never omit lines, never use placeholders like "// rest of code", and do NOT output a "Before/Buggy" code block).
 Do NOT add a trailing header after the explanation before the code block.`
       } else if (action === 'generate_tests') {
         instruction = `You are a QA Architect. Generate a complete unit test suite for the ${activeLang} code below covering normal execution, null returns, and exception handling. Provide the COMPLETE test suite code inside markdown code fences: \`\`\`${activeLang}\n// test code\n\`\`\``
@@ -1058,11 +1131,13 @@ Do NOT add a trailing header after the explanation before the code block.`
 
       // Post-fix verification loop when fixing bugs
       if (action === 'fix_bugs' && finalCode) {
-        if (finalCode.trim() === activeCode.trim() && preDiagnostics.length > 0) {
+        if (!parsed.code || finalCode.trim() === activeCode.trim()) {
           const localFix = applyComprehensiveLocalFixes(activeCode, activeLang, targetFile, preDiagnostics)
           if (localFix.code && localFix.code.trim() !== activeCode.trim()) {
             finalCode = localFix.code
-            parsed.content = localFix.content
+            if (!parsed.code || preDiagnostics.length > 0) {
+              parsed.content = localFix.content
+            }
           }
         }
         const postCheck = await runSyntaxAndCompilerCheck(finalCode, activeLang, targetFile)

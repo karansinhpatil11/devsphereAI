@@ -105,8 +105,10 @@ How can I help you build today?`,
 
   addChatMessage: (message) =>
     set((s) => ({
-      chatMessages: [...s.chatMessages, { id: Date.now(), timestamp: new Date(), ...message }],
+      chatMessages: [...s.chatMessages, { id: `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`, timestamp: new Date(), ...message }],
     })),
+
+  clearChatMessages: () => set({ chatMessages: [] }),
 
   setAiTyping: (typing) => set({ isAiTyping: typing }),
 

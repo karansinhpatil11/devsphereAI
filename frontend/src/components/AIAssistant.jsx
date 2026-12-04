@@ -81,7 +81,8 @@ function FormattedText({ content }) {
   const lines = content.split('\n')
 
   const renderInline = (text) => {
-    const parts = text.split(/(\*\*.*?\*\*|`.*?`)/g)
+    const normalized = String(text || '').replace(/<\/?code>/gi, '`')
+    const parts = normalized.split(/(\*\*.*?\*\*|`.*?`)/g)
     return parts.map((part, pIdx) => {
       if (part.startsWith('**') && part.endsWith('**')) {
         return (
@@ -306,11 +307,13 @@ function detectTaskIntent(prompt, activeFile = null) {
   // 5a. Fix Bug Intent (Only Fix Bug option can fix code across all 5 languages)
   if (
     (/\b(?:fix|repair|heal|resolve|patch|solve|correct|debug)\b/i.test(lower) &&
-      /\b(?:bugs?|errors?|flaws?|issues?|syntax|compile|runtime|logic|code|program|script|c\+\+|cpp|java|python|javascript|c)\b/i.test(lower)) ||
-    /^(?:fix|repair|heal|patch|debug|solve)\s*(?:bugs?|code|errors?|it|this)?$/i.test(lower) ||
-    /\b(?:fix|solve|debug)\s+(?:this|my)\b/i.test(lower) ||
-    /\bidentify\s+and\s+fix\b/i.test(lower) ||
-    /\bplease\s+fix\b/i.test(lower)
+      (/\b(?:bugs?|errors?|flaws?|issues?|problems?|mistakes?|syntax|compile|runtime|logic|code|program|script|file|it|this|that|my|c\+\+|cpp|java|python|javascript|c)\b/i.test(lower) ||
+        /\b[a-zA-Z0-9_\-\.]+\.(?:java|py|js|cpp|c)\b/i.test(lower))) ||
+    /^(?:fix|repair|heal|patch|debug|solve|correct)\b/i.test(lower) ||
+    /\b(?:it\s+fix|fix\s+it|fix\s+this|fix\s+that|fix\s+my)\b/i.test(lower) ||
+    /\b(?:identify|find)\s+and\s+(?:fix|solve|correct)\b/i.test(lower) ||
+    /\b(?:give|suggest|write|provide|show)\s+(?:the\s+)?(?:right|correct|fixed|working)\s+code\b/i.test(lower) ||
+    /\bplease\s+(?:fix|solve|correct)\b/i.test(lower)
   ) {
     return { type: 'bug_fix' }
   }
@@ -328,10 +331,12 @@ function detectTaskIntent(prompt, activeFile = null) {
   }
 
   // 6. Code Modification (Active File)
-  const isModifyPrompt = /\b(?:modify|update|edit|change|repair|clean|optimize|improve|rewrite|add\s+(?:a\s+)?(?:function|method|logging|error\s+handling|null\s+checks?))\b/i.test(lower)
+  const isModifyPrompt = /\b(?:modify|update|edit|change|clean|optimize|improve|rewrite|add\s+(?:a\s+)?(?:function|method|logging|error\s+handling|null\s+checks?))\b/i.test(lower)
 
-  // Check if specific file is named
-  const explicitFileMatch = p.match(/(?:create|make|write|generate|new|build)?\s*(?:a\s+)?(?:simple\s+)?(?:new\s+)?(?:file\s+)?([a-zA-Z0-9_\-\.]+\.(?:java|py|js|cpp|c))\b/i)
+  // Check if specific file is named for creation/modification
+  const explicitCreateVerb = /\b(?:create|make|new|generate|build)\b/i.test(lower) || /\bwrite\s+(?:a\s+)?(?:simple\s+)?(?:new\s+)?(?:file|program|script|class|code)\b/i.test(lower)
+  const explicitFileMatch = p.match(/(?:create|make|write|generate|new|build)\s+(?:a\s+)?(?:simple\s+)?(?:new\s+)?(?:file\s+)?([a-zA-Z0-9_\-\.]+\.(?:java|py|js|cpp|c))\b/i)
+    || (explicitCreateVerb && p.match(/\b([a-zA-Z0-9_\-\.]+\.(?:java|py|js|cpp|c))\b/i))
   if (explicitFileMatch && explicitFileMatch[1]) {
     const filename = explicitFileMatch[1]
     if (isModifyPrompt) {
@@ -477,6 +482,7 @@ export default function AIAssistant() {
     setChatInput,
     isAiTyping,
     addChatMessage,
+    clearChatMessages,
     setAiTyping,
     aiModel,
     aiTemperature,
@@ -1171,6 +1177,13 @@ export default function AIAssistant() {
 
       // 7b. FIX BUG TASK (Scans editor code & suggests fixed code in AI Agent Chat for all 5 languages)
       if (taskIntent.type === 'bug_fix') {
+        if (!activeFile.code || !activeFile.code.trim()) {
+          addChatMessage({
+            role: 'assistant',
+            content: `Please open or write code in the **Code Editor** first (e.g. \`.c\`, \`.cpp\`, \`.java\`, \`.py\`, or \`.js\`), then ask me to fix it so I can analyze your editor code and suggest the fixed code.`,
+          })
+          return
+        }
         const lastErr = window.__ideLastCompilerError
         const matchingCompilerError = lastErr && lastErr.filename === activeFile.name ? lastErr.error : ''
         const fixRes = await codingAssist({
@@ -1382,9 +1395,8 @@ export default function AIAssistant() {
   }
 
   const clearChat = () => {
-    if (chatMessages.length > 0 && window.confirm('Clear conversation history?')) {
-      useStore.setState({ chatMessages: [] })
-    }
+    if (chatMessages.length === 0) return
+    clearChatMessages()
   }
 
   const activeFile = getActiveFileInfo()
@@ -1558,13 +1570,21 @@ export default function AIAssistant() {
             <span className="text-xs font-bold text-ide-text-bright">Gemini Agent</span>
           </div>
           <div className="flex items-center gap-1">
-            <button
-              title="Clear conversation"
-              onClick={clearChat}
-              className="p-1 rounded hover:bg-ide-border text-ide-text hover:text-ide-text-bright transition-colors cursor-pointer"
-            >
-              <Trash2 size={12} />
-            </button>
+            {activeMode === 'chat' && (
+              <button
+                title="Clear AI Agent Chat"
+                onClick={clearChat}
+                disabled={chatMessages.length === 0}
+                className={`flex items-center gap-1 px-2 py-1 rounded text-[10px] transition-colors ${
+                  chatMessages.length > 0
+                    ? 'hover:bg-ide-border text-ide-text hover:text-ide-text-bright cursor-pointer'
+                    : 'text-ide-text/30 cursor-not-allowed'
+                }`}
+              >
+                <Trash2 size={11} />
+                <span>Clear Chat</span>
+              </button>
+            )}
           </div>
         </div>
 
@@ -1636,6 +1656,14 @@ export default function AIAssistant() {
         {/* ── MODE 0: INTERACTIVE CHAT ── */}
         {activeMode === 'chat' && (
           <div className="space-y-3 slide-in">
+            {chatMessages.length === 0 && !isAiTyping && (
+              <div className="p-4 bg-ide-bg/70 rounded-xl border border-ide-border/60 text-center space-y-1.5">
+                <p className="text-xs font-semibold text-ide-text-bright">AI Agent Chat Cleared</p>
+                <p className="text-[11px] text-ide-text/60">
+                  Ask Gemini a question, type <code className="text-ide-accent">fix bug</code> to debug code in your editor, or switch to Coding/Bugs anytime.
+                </p>
+              </div>
+            )}
             {chatMessages.map((msg) => (
               <ChatMessage key={msg.id || Math.random()} message={msg} onApplyCode={handleApplyCode} />
             ))}
