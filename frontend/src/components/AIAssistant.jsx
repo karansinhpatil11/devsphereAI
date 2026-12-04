@@ -518,6 +518,7 @@ export default function AIAssistant() {
   const [generatedDoc, setGeneratedDoc] = useState(null)
   const [isGeneratingDoc, setIsGeneratingDoc] = useState(false)
   const [docSaved, setDocSaved] = useState(false)
+  const [docCopied, setDocCopied] = useState(false)
 
   // GitHub AI Actions State (Import Repos, View Commits, AI Code Review, Repo Insights, Create Pull Request)
   const [repoInsights, setRepoInsights] = useState(null)
@@ -1413,7 +1414,7 @@ export default function AIAssistant() {
               <button
                 type="button"
                 onClick={() => setShowCreatePRModal(false)}
-                className="text-ide-text/40 hover:text-ide-text"
+                className="text-ide-text/40 hover:text-ide-text cursor-pointer"
               >
                 ✕
               </button>
@@ -1641,7 +1642,16 @@ export default function AIAssistant() {
                     <CodeBlock code={codingResult.code} language={codingResult.codeLanguage} />
                   )}
 
-                  <div className="flex items-center justify-end pt-1 border-t border-ide-border/60">
+                  <div className="flex items-center justify-end gap-2 pt-1 border-t border-ide-border/60">
+                    {codingResult.code && (
+                      <button
+                        onClick={() => handleApplyCode('save_new', codingResult)}
+                        className="py-1.5 px-3 bg-ide-green/20 hover:bg-ide-green/30 text-ide-green border border-ide-green/40 rounded-lg text-xs font-semibold transition-colors cursor-pointer flex items-center gap-1.5"
+                      >
+                        <FilePlus2 size={12} />
+                        <span>Save as File</span>
+                      </button>
+                    )}
                     <button
                       onClick={() => handleCodingAction(codingResult.action)}
                       disabled={isCodingLoading}
@@ -1778,14 +1788,16 @@ export default function AIAssistant() {
                   <button
                     onClick={() => {
                       navigator.clipboard.writeText(generatedDoc.content)
+                      setDocCopied(true)
+                      setTimeout(() => setDocCopied(false), 2000)
                     }}
                     className="flex-1 py-1.5 bg-ide-panel hover:bg-ide-border text-ide-text rounded-lg text-xs transition-colors cursor-pointer"
                   >
-                    Copy Markdown
+                    {docCopied ? '✓ Copied!' : 'Copy Markdown'}
                   </button>
                   <button
                     onClick={() => {
-                      useStore.getState().setSidebarSection('docs')
+                      useStore.getState().openSidebarSection('docs')
                     }}
                     className="flex-1 py-1.5 bg-ide-purple hover:bg-ide-purple/80 text-white rounded-lg text-xs font-semibold transition-colors cursor-pointer"
                   >

@@ -1,4 +1,4 @@
-import React, { useState } from 'react'
+import React, { useState, useRef, useEffect } from 'react'
 import { useNavigate } from 'react-router-dom'
 import useStore from '../store/useStore'
 import useAuthStore from '../store/authStore'
@@ -16,9 +16,21 @@ const navItems = [
 
 export default function ActivityBar() {
   const navigate = useNavigate()
-  const { sidebarSection, setSidebarSection, isSidebarOpen } = useStore()
+  const { sidebarSection, setSidebarSection, setActiveEditorTab, isSidebarOpen } = useStore()
   const { user, isAuthenticated, logout } = useAuthStore()
   const [showUserMenu, setShowUserMenu] = useState(false)
+  const userMenuRef = useRef(null)
+
+  useEffect(() => {
+    if (!showUserMenu) return
+    const handleOutside = (e) => {
+      if (userMenuRef.current && !userMenuRef.current.contains(e.target)) {
+        setShowUserMenu(false)
+      }
+    }
+    document.addEventListener('mousedown', handleOutside)
+    return () => document.removeEventListener('mousedown', handleOutside)
+  }, [showUserMenu])
 
   const handleSignOut = async () => {
     try {
@@ -33,8 +45,10 @@ export default function ActivityBar() {
     <div className="w-14 flex flex-col items-center bg-ide-sidebar border-r border-ide-border py-2 gap-1 shrink-0 relative">
       {/* ── App Logo ── */}
       <div className="relative mb-2 mt-1">
-        <div
-          title="DevSphere AI Studio"
+        <button
+          type="button"
+          onClick={() => setActiveEditorTab('welcome')}
+          title="DevSphere AI Studio — Welcome Screen"
           className="w-9 h-9 rounded-full overflow-hidden border border-ide-accent/60 shadow-[0_0_12px_rgba(0,255,136,0.35)] bg-ide-panel flex items-center justify-center cursor-pointer hover:scale-105 transition-all"
         >
           <img
@@ -46,7 +60,7 @@ export default function ActivityBar() {
               e.target.src = '/Devsphere.jpg'
             }}
           />
-        </div>
+        </button>
       </div>
 
       <div className="w-8 border-b border-ide-border mb-2" />
@@ -75,7 +89,7 @@ export default function ActivityBar() {
       {/* ── Bottom: Account Option (KP) & Settings ── */}
       <div className="mt-auto flex flex-col items-center gap-2">
         {/* User Account Option (KP Avatar & Menu placed in bottom above settings) */}
-        <div className="relative">
+        <div className="relative" ref={userMenuRef}>
           <button
             onClick={() => setShowUserMenu(!showUserMenu)}
             title={isAuthenticated ? user?.name || 'User Profile' : 'Sign In / Sign Up'}

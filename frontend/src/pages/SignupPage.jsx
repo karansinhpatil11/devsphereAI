@@ -163,13 +163,26 @@ export default function SignupPage() {
             <div className="flex-grow border-t border-ide-border/60"></div>
           </div>
 
-          <a
-            href="http://localhost:5000/api/auth/github"
+          <button
+            type="button"
+            onClick={async () => {
+              const rawBase = import.meta.env.VITE_API_URL || ''
+              const githubAuthUrl = rawBase ? `${rawBase.replace(/\/$/, '')}/api/auth/github` : '/api/auth/github'
+              try {
+                const probe = await fetch(githubAuthUrl, { redirect: 'manual' })
+                if (probe.status === 503) {
+                  const data = await probe.json().catch(() => ({}))
+                  setError(data.error || 'GitHub OAuth is not configured on the server. Please sign up with email & password above.')
+                  return
+                }
+              } catch {}
+              window.location.href = githubAuthUrl
+            }}
             className="w-full py-2 bg-ide-panel hover:bg-ide-border border border-ide-border rounded-xl text-xs text-ide-text-bright font-medium flex items-center justify-center gap-2 transition-colors cursor-pointer"
           >
             <Github size={14} />
             <span>Continue with GitHub</span>
-          </a>
+          </button>
         </form>
 
         {/* Footer links */}

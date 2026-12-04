@@ -78,7 +78,7 @@ export default function TabBar() {
                     closeTab(tab.id)
                   }}
                   title="Close tab"
-                  className="opacity-0 group-hover:opacity-100 hover:text-white transition-all rounded p-0.5 hover:bg-ide-border cursor-pointer ml-1"
+                  className="opacity-60 group-hover:opacity-100 hover:text-white transition-all rounded p-0.5 hover:bg-ide-border cursor-pointer ml-1"
                 >
                   <X size={10} />
                 </button>

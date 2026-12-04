@@ -12,6 +12,8 @@ export default function TaskPanel() {
   const [newPriority, setNewPriority] = useState('medium')
   const [selectedIds, setSelectedIds] = useState([])
   const [isDeletingBatch, setIsDeletingBatch] = useState(false)
+  const [confirmBatchDelete, setConfirmBatchDelete] = useState(false)
+  const [errorMsg, setErrorMsg] = useState('')
 
   const fetchTasks = async () => {
     setLoading(true)
@@ -34,6 +36,7 @@ export default function TaskPanel() {
 
   const handleAIPlan = async () => {
     setIsPlanning(true)
+    setErrorMsg('')
     try {
       const res = await taskAPI.planTasks()
       if (res.data?.tasks) {
@@ -42,6 +45,7 @@ export default function TaskPanel() {
         await fetchTasks()
       }
     } catch (e) {
+      setErrorMsg(e.response?.data?.error || 'Failed to plan tasks.')
       console.error(e)
     } finally {
       setIsPlanning(false)
@@ -51,6 +55,7 @@ export default function TaskPanel() {
   const handleCreate = async (e) => {
     e.preventDefault()
     if (!newTitle.trim()) return
+    setErrorMsg('')
     try {
       const res = await taskAPI.createTask({
         title: newTitle,
@@ -63,6 +68,7 @@ export default function TaskPanel() {
       setNewDesc('')
       setShowAddModal(false)
     } catch (e) {
+      setErrorMsg(e.response?.data?.error || 'Failed to create task.')
       console.error(e)
     }
   }
@@ -73,6 +79,7 @@ export default function TaskPanel() {
       const res = await taskAPI.updateTask(task.id, { status: nextStatus })
       setTasks(tasks.map((t) => (t.id === task.id ? res.data : t)))
     } catch (e) {
+      setErrorMsg(e.response?.data?.error || 'Failed to update task.')
       console.error(e)
     }
   }
@@ -83,19 +90,23 @@ export default function TaskPanel() {
       await taskAPI.deleteTask(id)
       setTasks(tasks.filter((t) => t.id !== id))
       setSelectedIds((prev) => prev.filter((item) => item !== id))
+      setConfirmBatchDelete(false)
     } catch (e) {
+      setErrorMsg(e.response?.data?.error || 'Failed to delete task.')
       console.error(e)
     }
   }
 
   const handleToggleSelect = (id, e) => {
     e.stopPropagation()
+    setConfirmBatchDelete(false)
     setSelectedIds((prev) =>
       prev.includes(id) ? prev.filter((item) => item !== id) : [...prev, id]
     )
   }
 
   const handleSelectAllToggle = () => {
+    setConfirmBatchDelete(false)
     if (selectedIds.length === tasks.length) {
       setSelectedIds([])
     } else {
@@ -105,13 +116,19 @@ export default function TaskPanel() {
 
   const handleBatchDelete = async () => {
     if (selectedIds.length === 0) return
-    if (!window.confirm(`Delete ${selectedIds.length} selected task(s)?`)) return
+    if (!confirmBatchDelete) {
+      setConfirmBatchDelete(true)
+      return
+    }
     setIsDeletingBatch(true)
+    setErrorMsg('')
     try {
       await Promise.all(selectedIds.map((id) => taskAPI.deleteTask(id)))
       setTasks((prev) => prev.filter((t) => !selectedIds.includes(t.id)))
       setSelectedIds([])
+      setConfirmBatchDelete(false)
     } catch (e) {
+      setErrorMsg(e.response?.data?.error || 'Failed to delete selected tasks.')
       console.error(e)
     } finally {
       setIsDeletingBatch(false)
@@ -173,7 +190,10 @@ export default function TaskPanel() {
           </label>
           <div className="flex items-center gap-2">
             <button
-              onClick={() => setSelectedIds([])}
+              onClick={() => {
+                setSelectedIds([])
+                setConfirmBatchDelete(false)
+              }}
               className="text-[10px] text-ide-text/50 hover:text-ide-text cursor-pointer"
             >
               Cancel
@@ -181,12 +201,23 @@ export default function TaskPanel() {
             <button
               onClick={handleBatchDelete}
               disabled={isDeletingBatch}
-              className="flex items-center gap-1 text-[10px] font-semibold px-2 py-1 rounded-md bg-rose-500/20 hover:bg-rose-500/30 text-rose-400 border border-rose-500/40 transition-colors cursor-pointer shadow-sm"
+              className={`flex items-center gap-1 text-[10px] font-semibold px-2 py-1 rounded-md border transition-colors cursor-pointer shadow-sm ${
+                confirmBatchDelete
+                  ? 'bg-rose-600 hover:bg-rose-500 text-white border-rose-500'
+                  : 'bg-rose-500/20 hover:bg-rose-500/30 text-rose-400 border-rose-500/40'
+              }`}
             >
               <Trash2 size={11} />
-              <span>Delete ({selectedIds.length})</span>
+              <span>{confirmBatchDelete ? `Confirm (${selectedIds.length})` : `Delete (${selectedIds.length})`}</span>
             </button>
           </div>
+        </div>
+      )}
+
+      {errorMsg && (
+        <div className="px-3 py-1.5 bg-ide-red/10 border-b border-ide-red/30 text-ide-red text-[10px] flex items-center justify-between gap-2 shrink-0">
+          <span className="truncate">{errorMsg}</span>
+          <button type="button" onClick={() => setErrorMsg('')} className="cursor-pointer hover:underline shrink-0">✕</button>
         </div>
       )}
 
@@ -222,13 +253,13 @@ export default function TaskPanel() {
               <button
                 type="button"
                 onClick={() => setShowAddModal(false)}
-                className="px-2.5 py-1 rounded-lg text-ide-text/50 hover:text-ide-text transition-colors"
+                className="px-2.5 py-1 rounded-lg text-ide-text/50 hover:text-ide-text transition-colors cursor-pointer"
               >
                 Cancel
               </button>
               <button
                 type="submit"
-                className="px-3 py-1 bg-ide-accent hover:bg-ide-accent-hover text-white rounded-lg font-medium transition-colors"
+                className="px-3 py-1 bg-ide-accent hover:bg-ide-accent-hover text-white rounded-lg font-medium transition-colors cursor-pointer"
               >
                 Add
               </button>
@@ -294,7 +325,7 @@ export default function TaskPanel() {
                 </div>
                 <button
                   onClick={(e) => handleDelete(task.id, e)}
-                  className="text-ide-text/20 hover:text-ide-red opacity-0 group-hover:opacity-100 transition-all p-1"
+                  className="text-ide-text/40 hover:text-ide-red opacity-60 group-hover:opacity-100 transition-all p-1 cursor-pointer"
                   title="Delete task"
                 >
                   <Trash2 size={12} />

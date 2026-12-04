@@ -22,14 +22,18 @@ function EditorArea() {
 }
 
 // VS Code-style bottom panel: Terminal, Output, Problems, Debug Console
-function BottomPanel({ visible, onToggle, onClose, activeBottomTab, setActiveBottomTab, compilerOutput }) {
+function BottomPanel({ visible, expanded, onToggleExpand, onClose, activeBottomTab, setActiveBottomTab, compilerOutput }) {
   if (!visible) return null
 
-  const problemCount = 0
+  const hasCompilerError = Boolean(compilerOutput && compilerOutput.success === false && compilerOutput.stderr)
+  const problemCount = hasCompilerError ? 1 : 0
   const outputLines = compilerOutput || null
 
   return (
-    <div className="flex flex-col bg-ide-panel border-t border-ide-border shrink-0" style={{ height: '220px' }}>
+    <div
+      className="flex flex-col bg-ide-panel border-t border-ide-border shrink-0 transition-all duration-150"
+      style={{ height: expanded ? '360px' : '220px' }}
+    >
       {/* Panel tab bar */}
       <div className="flex items-center justify-between px-2 h-8 bg-ide-sidebar border-b border-ide-border shrink-0 select-none">
         <div className="flex items-center gap-0.5">
@@ -86,11 +90,11 @@ function BottomPanel({ visible, onToggle, onClose, activeBottomTab, setActiveBot
         </div>
         <div className="flex items-center gap-1">
           <button
-            onClick={onToggle}
-            title="Toggle Panel"
+            onClick={onToggleExpand}
+            title={expanded ? 'Restore Panel Height' : 'Maximize Panel Height'}
             className="p-1 text-ide-text/40 hover:text-ide-text cursor-pointer"
           >
-            <ChevronDown size={12} />
+            <ChevronDown size={12} className={expanded ? '' : 'rotate-180 transition-transform'} />
           </button>
           <button
             onClick={onClose}
@@ -145,13 +149,33 @@ function BottomPanel({ visible, onToggle, onClose, activeBottomTab, setActiveBot
           </div>
         )}
         {activeBottomTab === 'problems' && (
-          <div className="p-3 text-xs font-mono text-ide-text/40 italic">
-            No problems detected in workspace.
+          <div className="p-3 text-xs font-mono">
+            {hasCompilerError ? (
+              <div className="p-2.5 rounded-lg bg-rose-500/10 border border-rose-500/30 text-rose-300 space-y-1">
+                <div className="font-semibold text-rose-400">
+                  ✗ Compiler / Runtime Error ({compilerOutput.status || 'ERROR'})
+                </div>
+                <pre className="whitespace-pre-wrap leading-relaxed text-[11px]">{compilerOutput.stderr}</pre>
+              </div>
+            ) : (
+              <div className="text-ide-text/40 italic">No problems detected in workspace.</div>
+            )}
           </div>
         )}
         {activeBottomTab === 'debug' && (
-          <div className="p-3 text-xs font-mono text-ide-text/40 italic">
-            Debug console is ready. Run code with breakpoints to see debug output.
+          <div className="p-3 text-xs font-mono space-y-1.5">
+            {outputLines ? (
+              <div className="text-ide-text/80 space-y-1">
+                <div>Status: <span className="text-ide-accent">{outputLines.status || (outputLines.success ? 'COMPLETED' : 'FAILED')}</span></div>
+                {outputLines.runner && <div>Engine: <span className="text-ide-text-bright">{outputLines.runner}</span></div>}
+                {outputLines.exitCode !== undefined && <div>Exit Code: <span className="text-ide-text-bright">{outputLines.exitCode}</span></div>}
+                {outputLines.executionTimeMs !== undefined && <div>Duration: <span className="text-ide-text-bright">{outputLines.executionTimeMs}ms</span></div>}
+              </div>
+            ) : (
+              <div className="text-ide-text/40 italic">
+                Debug console is ready. Run code from the editor (Ctrl + Enter) to see execution diagnostics.
+              </div>
+            )}
           </div>
         )}
       </div>
@@ -160,9 +184,10 @@ function BottomPanel({ visible, onToggle, onClose, activeBottomTab, setActiveBot
 }
 
 export default function IDELayout() {
-  const { setActiveEditorTab, openTabs, activeEditorTab, activeRepoName, isSidebarOpen } = useStore()
+  const { setActiveEditorTab, closeTab, toggleSidebar, openTabs, activeEditorTab, activeRepoName, isSidebarOpen } = useStore()
   const [fullscreen, setFullscreen] = React.useState(false)
   const [showBottomPanel, setShowBottomPanel] = React.useState(false)
+  const [bottomPanelExpanded, setBottomPanelExpanded] = React.useState(false)
   const [activeBottomTab, setActiveBottomTab] = React.useState('terminal')
   const [compilerOutput, setCompilerOutput] = React.useState(null)
 
@@ -210,8 +235,14 @@ export default function IDELayout() {
           {/* Traffic lights with functionality */}
           <div className="flex gap-1.5 items-center">
             <button
-              onClick={() => window.close()}
-              title="Close workspace"
+              onClick={() => {
+                if (activeEditorTab && activeEditorTab !== 'welcome') {
+                  closeTab(activeEditorTab)
+                } else {
+                  toggleSidebar()
+                }
+              }}
+              title={activeEditorTab && activeEditorTab !== 'welcome' ? 'Close Active Tab' : 'Toggle Sidebar'}
               className="w-3 h-3 rounded-full bg-[#ff5f57] hover:brightness-110 cursor-pointer"
             />
             <button
@@ -270,7 +301,8 @@ export default function IDELayout() {
           {/* VS Code-style bottom panel */}
           <BottomPanel
             visible={showBottomPanel}
-            onToggle={() => setShowBottomPanel(!showBottomPanel)}
+            expanded={bottomPanelExpanded}
+            onToggleExpand={() => setBottomPanelExpanded((prev) => !prev)}
             onClose={() => setShowBottomPanel(false)}
             activeBottomTab={activeBottomTab}
             setActiveBottomTab={setActiveBottomTab}

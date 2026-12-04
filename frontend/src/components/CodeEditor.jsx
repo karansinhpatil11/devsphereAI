@@ -232,7 +232,20 @@ export default function CodeEditor({ tabId }) {
     }
 
     try {
-      const resolvedLang = currentFile.lang || detectLanguage(currentFile.name) || 'c'
+      const resolvedLang = editorLang || currentFile.lang || detectLanguage(currentFile.name) || 'c'
+      if (!['c', 'cpp', 'java', 'python', 'javascript'].includes(resolvedLang)) {
+        if (window.__ideSetCompilerOutput) {
+          window.__ideSetCompilerOutput({
+            success: false,
+            status: 'UNSUPPORTED_FILE',
+            stdout: '',
+            stderr: `Cannot execute "${currentFile.name}" (${resolvedLang.toUpperCase()}). Supported runnable languages: C, C++, Java, Python, and JavaScript.`,
+            exitCode: 1,
+            executionTimeMs: 0,
+          })
+        }
+        return
+      }
       const res = await compilerAPI.execute({
         language: resolvedLang,
         code,

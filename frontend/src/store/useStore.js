@@ -61,6 +61,7 @@ How can I help you build today?`,
       set({ sidebarSection: section, isSidebarOpen: true })
     }
   },
+  openSidebarSection: (section) => set({ sidebarSection: section, isSidebarOpen: true }),
   toggleSidebar: () => set((s) => ({ isSidebarOpen: !s.isSidebarOpen })),
   selectedDiffFile: 'AppController.java',
   setSelectedDiffFile: (name) => set({ selectedDiffFile: name }),

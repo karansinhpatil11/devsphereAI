@@ -15,6 +15,8 @@ export default function DocPanel() {
   const [newContent, setNewContent] = useState('')
   const [selectedIds, setSelectedIds] = useState([])
   const [isDeletingBatch, setIsDeletingBatch] = useState(false)
+  const [confirmBatchDelete, setConfirmBatchDelete] = useState(false)
+  const [errorMsg, setErrorMsg] = useState('')
 
   const fetchDocs = async (query = '') => {
     setLoading(true)
@@ -30,27 +32,32 @@ export default function DocPanel() {
 
   const handleDeleteDoc = async (id, e) => {
     if (e) e.stopPropagation()
-    if (!window.confirm('Are you sure you want to delete this document?')) return
+    if (!id) return
+    setErrorMsg('')
     try {
       await docAPI.deleteDoc(id)
       setDocs((prev) => prev.filter((d) => d.id !== id))
       setSelectedIds((prev) => prev.filter((item) => item !== id))
+      setConfirmBatchDelete(false)
       if (selectedDoc && selectedDoc.id === id) {
         setSelectedDoc(null)
       }
     } catch (err) {
+      setErrorMsg(err.response?.data?.error || 'Failed to delete document.')
       console.error('Failed to delete doc:', err)
     }
   }
 
   const handleToggleSelect = (id, e) => {
     e.stopPropagation()
+    setConfirmBatchDelete(false)
     setSelectedIds((prev) =>
       prev.includes(id) ? prev.filter((item) => item !== id) : [...prev, id]
     )
   }
 
   const handleSelectAllToggle = () => {
+    setConfirmBatchDelete(false)
     if (selectedIds.length === docs.length) {
       setSelectedIds([])
     } else {
@@ -60,8 +67,12 @@ export default function DocPanel() {
 
   const handleBatchDelete = async () => {
     if (selectedIds.length === 0) return
-    if (!window.confirm(`Delete ${selectedIds.length} selected document(s)?`)) return
+    if (!confirmBatchDelete) {
+      setConfirmBatchDelete(true)
+      return
+    }
     setIsDeletingBatch(true)
+    setErrorMsg('')
     try {
       await Promise.all(selectedIds.map((id) => docAPI.deleteDoc(id)))
       setDocs((prev) => prev.filter((d) => !selectedIds.includes(d.id)))
@@ -69,7 +80,9 @@ export default function DocPanel() {
         setSelectedDoc(null)
       }
       setSelectedIds([])
+      setConfirmBatchDelete(false)
     } catch (err) {
+      setErrorMsg(err.response?.data?.error || 'Failed to delete selected documents.')
       console.error('Failed to delete docs:', err)
     } finally {
       setIsDeletingBatch(false)
@@ -278,7 +291,10 @@ export default function DocPanel() {
           </label>
           <div className="flex items-center gap-2">
             <button
-              onClick={() => setSelectedIds([])}
+              onClick={() => {
+                setSelectedIds([])
+                setConfirmBatchDelete(false)
+              }}
               className="text-[10px] text-ide-text/50 hover:text-ide-text cursor-pointer"
             >
               Cancel
@@ -286,12 +302,23 @@ export default function DocPanel() {
             <button
               onClick={handleBatchDelete}
               disabled={isDeletingBatch}
-              className="flex items-center gap-1 text-[10px] font-semibold px-2 py-1 rounded-md bg-rose-500/20 hover:bg-rose-500/30 text-rose-400 border border-rose-500/40 transition-colors cursor-pointer shadow-sm"
+              className={`flex items-center gap-1 text-[10px] font-semibold px-2 py-1 rounded-md border transition-colors cursor-pointer shadow-sm ${
+                confirmBatchDelete
+                  ? 'bg-rose-600 hover:bg-rose-500 text-white border-rose-500'
+                  : 'bg-rose-500/20 hover:bg-rose-500/30 text-rose-400 border-rose-500/40'
+              }`}
             >
               <Trash2 size={11} />
-              <span>Delete ({selectedIds.length})</span>
+              <span>{confirmBatchDelete ? `Confirm (${selectedIds.length})` : `Delete (${selectedIds.length})`}</span>
             </button>
           </div>
+        </div>
+      )}
+
+      {errorMsg && (
+        <div className="px-3 py-1.5 bg-ide-red/10 border-b border-ide-red/30 text-ide-red text-[10px] flex items-center justify-between gap-2 shrink-0">
+          <span className="truncate">{errorMsg}</span>
+          <button type="button" onClick={() => setErrorMsg('')} className="cursor-pointer hover:underline shrink-0">✕</button>
         </div>
       )}
 
@@ -324,13 +351,13 @@ export default function DocPanel() {
             <button
               type="button"
               onClick={() => setShowCreate(false)}
-              className="px-2.5 py-1 rounded-lg text-ide-text/50 hover:text-ide-text transition-colors"
+              className="px-2.5 py-1 rounded-lg text-ide-text/50 hover:text-ide-text transition-colors cursor-pointer"
             >
               Cancel
             </button>
             <button
               type="submit"
-              className="px-3 py-1 bg-ide-accent hover:bg-ide-accent-hover text-white rounded-lg font-medium transition-colors"
+              className="px-3 py-1 bg-ide-accent hover:bg-ide-accent-hover text-white rounded-lg font-medium transition-colors cursor-pointer"
             >
               Save Doc
             </button>
@@ -378,7 +405,7 @@ export default function DocPanel() {
                 <button
                   onClick={(e) => handleDeleteDoc(doc.id, e)}
                   title="Delete Document"
-                  className="p-1 rounded text-ide-text/30 hover:text-rose-400 hover:bg-rose-500/15 transition-all opacity-0 group-hover:opacity-100 cursor-pointer"
+                  className="p-1 rounded text-ide-text/40 hover:text-rose-400 hover:bg-rose-500/15 transition-all opacity-60 group-hover:opacity-100 cursor-pointer"
                 >
                   <Trash2 size={13} />
                 </button>
