@@ -212,9 +212,16 @@ export default function IDELayout() {
       const fileTab = (state.openTabs || []).find((t) => t.id && t.id !== 'welcome')
       if (fileTab) {
         state.setActiveEditorTab(fileTab.id)
-        setTimeout(() => {
-          window.__ideRunActiveCode?.()
-        }, 60)
+        let tries = 0
+        const waitAndRun = () => {
+          if (typeof window.__ideRunActiveCode === 'function') {
+            window.__ideRunActiveCode()
+          } else if (tries < 15) {
+            tries += 1
+            requestAnimationFrame(waitAndRun)
+          }
+        }
+        requestAnimationFrame(waitAndRun)
       } else {
         setCompilerOutput({
           success: false,
@@ -231,6 +238,16 @@ export default function IDELayout() {
 
     const handleKeyDown = (e) => {
       const mod = e.ctrlKey || e.metaKey
+      const isKeyN = e.code === 'KeyN' || (e.key || '').toLowerCase() === 'n'
+
+      // Alt + N fallback (when OS/IDE intercepts Ctrl + Alt + N)
+      if (!mod && e.altKey && !e.shiftKey && isKeyN) {
+        e.preventDefault()
+        e.stopPropagation()
+        window.dispatchEvent(new CustomEvent('ide-open-new-file'))
+        return
+      }
+
       if (!mod) return
 
       // Ctrl + ` : Toggle Integrated Terminal / Bottom Panel
@@ -240,8 +257,8 @@ export default function IDELayout() {
         return
       }
 
-      // Ctrl + Alt + N (or Alt+Shift+N fallback): Create New File Prompt
-      if (e.altKey && (e.code === 'KeyN' || (e.key || '').toLowerCase() === 'n')) {
+      // Ctrl + Alt + N : Create New File Prompt
+      if (e.altKey && isKeyN) {
         e.preventDefault()
         e.stopPropagation()
         window.dispatchEvent(new CustomEvent('ide-open-new-file'))

@@ -356,9 +356,12 @@ export default function CodeEditor({ tabId }) {
   runCodeRef.current = handleRunCode
 
   useEffect(() => {
-    window.__ideRunActiveCode = () => runCodeRef.current?.()
+    const runner = () => runCodeRef.current?.()
+    window.__ideRunActiveCode = runner
     return () => {
-      delete window.__ideRunActiveCode
+      if (window.__ideRunActiveCode === runner) {
+        delete window.__ideRunActiveCode
+      }
     }
   }, [])
 
