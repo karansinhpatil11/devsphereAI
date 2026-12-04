@@ -494,7 +494,7 @@ export default function AIAssistant() {
     openFile,
   } = useStore()
 
-  // Navigation mode: 'chat' | 'coding' | 'bugs' | 'docs' | 'github'
+  // Navigation mode: 'chat' | 'coding' | 'docs' | 'github'
   const [activeMode, setActiveMode] = useState('chat')
   const [localModel, setLocalModel] = useState(aiModel || 'Gemini 3.8 Flash (Free)')
   const messagesEndRef = useRef(null)
@@ -502,10 +502,6 @@ export default function AIAssistant() {
   // Coding Assistant State
   const [codingResult, setCodingResult] = useState(null)
   const [isCodingLoading, setIsCodingLoading] = useState(false)
-
-  // Smart Bug Detector State
-  const [bugScanResult, setBugScanResult] = useState(null)
-  const [isScanningBugs, setIsScanningBugs] = useState(false)
 
   // Documentation Generator State
   const [generatedDoc, setGeneratedDoc] = useState(null)
@@ -741,27 +737,6 @@ export default function AIAssistant() {
       })
     } finally {
       setIsCodingLoading(false)
-    }
-  }
-
-  // ── 2. Smart Bug Detector Scan ──────────────────────
-  const handleRunBugScan = async () => {
-    setIsScanningBugs(true)
-    setBugScanResult(null)
-    const activeFile = getActiveFileInfo()
-    try {
-      const res = await smartBugScan({
-        code: activeFile.code,
-        language: activeFile.lang,
-        filename: activeFile.name,
-        model: localModel,
-        temperature: aiTemperature,
-      })
-      setBugScanResult(res.data)
-    } catch (err) {
-      console.error(err)
-    } finally {
-      setIsScanningBugs(false)
     }
   }
 
@@ -1094,7 +1069,6 @@ export default function AIAssistant() {
           temperature: aiTemperature,
         })
         const scanData = scanRes.data || {}
-        setBugScanResult(scanData)
 
         const secIssues = scanData.securityIssues || []
         const perfIssues = scanData.performanceIssues || []
@@ -1287,40 +1261,6 @@ export default function AIAssistant() {
     }
   }
 
-  // ── Apply Hardened Fix Directly to Active Editor ──
-  const handleApplyHardenedFix = (targetFilename = null) => {
-    if (!bugScanResult || !bugScanResult.fixedCode) return
-    const active = getActiveFileInfo()
-    const target = targetFilename || active.name || (activeEditorTab && activeEditorTab !== 'welcome' && activeEditorTab !== 'compiler' ? activeEditorTab : 'Main.java')
-
-    if (fileCache[target]) {
-      fileCache[target].content = bugScanResult.fixedCode
-    }
-    const base = target.replace(/\.[^.]+$/, '')
-    if (fileCache[base]) fileCache[base].content = bugScanResult.fixedCode
-
-    if (window.__ideSetEditorCode) {
-      window.__ideSetEditorCode(bugScanResult.fixedCode, target)
-    }
-    window.dispatchEvent(
-      new CustomEvent('ide-code-updated', {
-        detail: { code: bugScanResult.fixedCode, filename: target },
-      })
-    )
-    updateFile(target, bugScanResult.fixedCode, 'ai')
-    useStore.getState().setActiveEditorTab(target)
-
-    addChatMessage({
-      role: 'assistant',
-      thought: `Hardened bug fix applied to ${target}. Security vulnerabilities and performance bottlenecks resolved.`,
-      content: `⚡ **Bug Fix Applied to Code Editor!**\n\nSuccessfully wrote bug-free code into \`${target}\` in the editor (Health Score: **${bugScanResult.healthScore} / 100**).`,
-      code: bugScanResult.fixedCode,
-      codeLanguage: bugScanResult.fixedLanguage || active.lang,
-      fileAction: 'modified',
-      targetFile: target,
-    })
-  }
-
   const handleSaveNewFile = (e) => {
     e.preventDefault()
     const name = saveFileName.trim()
@@ -1487,7 +1427,7 @@ export default function AIAssistant() {
           </div>
         )}
 
-        {/* Feature Navigation Bar: Chat, Coding, Bug Detector, Docs, GitHub */}
+        {/* Feature Navigation Bar: Chat, Coding, Docs, GitHub */}
         <div className="flex items-center px-2 pb-1 gap-1 text-[11px] font-medium overflow-x-auto select-none border-t border-ide-border/40 pt-1">
           <button
             onClick={() => setActiveMode('chat')}
@@ -1504,17 +1444,6 @@ export default function AIAssistant() {
           >
             <Zap size={11} />
             <span>Coding</span>
-          </button>
-          <button
-            onClick={() => {
-              setActiveMode('bugs')
-              if (!bugScanResult) handleRunBugScan()
-            }}
-            className={`px-2 py-1 rounded-md transition-all cursor-pointer shrink-0 flex items-center gap-1 ${activeMode === 'bugs' ? 'bg-ide-red text-white font-bold shadow-[0_0_10px_rgba(255,51,102,0.35)]' : 'text-ide-text/70 hover:text-ide-text-bright hover:bg-ide-panel'
-              }`}
-          >
-            <ShieldAlert size={11} />
-            <span>Bugs</span>
           </button>
           <button
             onClick={() => setActiveMode('docs')}
@@ -1547,7 +1476,7 @@ export default function AIAssistant() {
               <div className="p-4 bg-ide-bg/70 rounded-xl border border-ide-border/60 text-center space-y-1.5">
                 <p className="text-xs font-semibold text-ide-text-bright">AI Agent Chat Cleared</p>
                 <p className="text-[11px] text-ide-text/60">
-                  Ask Gemini a question, type <code className="text-ide-accent">fix bug</code> to debug code in your editor, or switch to Coding/Bugs anytime.
+                  Ask Gemini a question, type <code className="text-ide-accent">fix bug</code> to debug code in your editor, or switch to Coding/Docs/GitHub anytime.
                 </p>
               </div>
             )}
@@ -1689,112 +1618,6 @@ export default function AIAssistant() {
                     <div className="text-[10px] text-ide-text/50">Test suite with coverage</div>
                   </div>
                 </button>
-              </div>
-            )}
-          </div>
-        )}
-
-        {/* ── MODE 2: SMART BUG DETECTOR ── */}
-        {activeMode === 'bugs' && (
-          <div className="space-y-3 slide-in">
-            <div className="flex items-center justify-between p-3 bg-ide-bg rounded-xl border border-ide-border">
-              <div>
-                <h3 className="text-xs font-semibold text-ide-text-bright flex items-center gap-1.5">
-                  <ShieldAlert size={14} className="text-ide-red" />
-                  <span>Smart Bug Detector</span>
-                </h3>
-                <p className="text-[10px] text-ide-text/50">Scanning <code className="text-ide-accent">{activeFile.name}</code></p>
-              </div>
-              <button
-                onClick={handleRunBugScan}
-                disabled={isScanningBugs}
-                className="px-2.5 py-1.5 bg-ide-red hover:bg-ide-red/80 text-white rounded-lg text-xs font-medium transition-colors cursor-pointer flex items-center gap-1 disabled:opacity-50"
-              >
-                {isScanningBugs ? <RefreshCw size={12} className="animate-spin" /> : <ShieldAlert size={12} />}
-                <span>Scan Code</span>
-              </button>
-            </div>
-
-            {isScanningBugs && (
-              <div className="p-6 text-center space-y-2 text-xs text-ide-text/60">
-                <RefreshCw size={18} className="animate-spin text-ide-red mx-auto" />
-                <p>Auditing code for vulnerabilities...</p>
-              </div>
-            )}
-
-            {bugScanResult && (
-              <div className="space-y-3">
-                {/* Health Score Card */}
-                <div className="p-3 bg-ide-bg rounded-xl border border-ide-border flex items-center justify-between">
-                  <div>
-                    <div className="text-[10px] text-ide-text/50 uppercase font-semibold">Health Score</div>
-                    <div className="text-lg font-bold text-ide-text-bright">{bugScanResult.healthScore} / 100</div>
-                  </div>
-                  <div
-                    className={`px-2.5 py-1 rounded-full text-xs font-bold ${bugScanResult.healthScore >= 80
-                        ? 'bg-ide-green/20 text-ide-green'
-                        : 'bg-ide-red/20 text-ide-red'
-                      }`}
-                  >
-                    {bugScanResult.healthScore >= 80 ? 'Grade A' : 'Action Required'}
-                  </div>
-                </div>
-
-                <p className="text-[11px] text-ide-text/70 leading-relaxed bg-ide-panel p-2.5 rounded-lg border border-ide-border/60">
-                  {bugScanResult.summary}
-                </p>
-
-                {/* Security & Logic Issues */}
-                {bugScanResult.securityIssues?.map((issue, idx) => (
-                  <div key={idx} className="p-2.5 bg-ide-red/10 border border-ide-red/30 rounded-xl space-y-1.5 text-xs">
-                    <div className="flex items-center justify-between">
-                      <span className="font-semibold text-ide-red flex items-center gap-1">
-                        <AlertTriangle size={12} />
-                        <span>Line {issue.line}: {issue.title}</span>
-                      </span>
-                      <span className="text-[9px] uppercase px-1.5 py-0.5 rounded bg-ide-red/20 text-ide-red font-bold">
-                        {issue.severity}
-                      </span>
-                    </div>
-                    <div>
-                      <span className="text-[10px] font-semibold text-ide-text-bright block">Why this error exists:</span>
-                      <p className="text-[11px] text-ide-text/80 leading-relaxed mt-0.5">{issue.whyItExists}</p>
-                    </div>
-                  </div>
-                ))}
-
-                {/* Performance Issues */}
-                {bugScanResult.performanceIssues?.map((perf, idx) => (
-                  <div key={idx} className="p-2.5 bg-amber-400/10 border border-amber-400/30 rounded-xl space-y-1.5 text-xs">
-                    <div className="flex items-center justify-between">
-                      <span className="font-semibold text-amber-400 flex items-center gap-1">
-                        <Zap size={12} />
-                        <span>Line {perf.line}: {perf.title}</span>
-                      </span>
-                      <span className="text-[9px] uppercase px-1.5 py-0.5 rounded bg-amber-400/20 text-amber-400 font-bold">
-                        {perf.severity}
-                      </span>
-                    </div>
-                    <div>
-                      <span className="text-[10px] font-semibold text-ide-text-bright block">Why this error exists:</span>
-                      <p className="text-[11px] text-ide-text/80 leading-relaxed mt-0.5">{perf.whyItExists}</p>
-                    </div>
-                  </div>
-                ))}
-
-                {/* Notice: Bug scan describes errors only. Use Fix Bug option to fix. */}
-                <div className="p-3 bg-ide-panel/90 rounded-xl border border-ide-border space-y-2 text-xs">
-                  <div className="text-[11px] text-ide-text/70 leading-relaxed">
-                    ℹ️ <strong>Bug Scan Notice:</strong> This audit only describes code errors and calculates the health score. To generate and apply verified code fixes, use the <strong>Fix Bug</strong> option.
-                  </div>
-                  <button
-                    onClick={() => handleCodingAction('fix_bugs')}
-                    className="w-full py-2 bg-ide-accent/15 hover:bg-ide-accent/25 text-ide-accent border border-ide-accent/30 font-semibold rounded-lg text-xs transition-colors cursor-pointer flex items-center justify-center gap-1.5 shadow-sm"
-                  >
-                    <Sparkles size={12} />
-                    <span>Fix Bugs in AI Chat ({activeFile.lang?.toUpperCase()})</span>
-                  </button>
-                </div>
               </div>
             )}
           </div>
