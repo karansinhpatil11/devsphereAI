@@ -297,6 +297,150 @@ function balanceDelimiters(code, explanationPoints) {
   return fixed
 }
 
+function editDistance(a, b) {
+  const m = a.length
+  const n = b.length
+  const dp = Array.from({ length: m + 1 }, (_, i) => Array(n + 1).fill(0))
+  for (let i = 0; i <= m; i++) dp[i][0] = i
+  for (let j = 0; j <= n; j++) dp[0][j] = j
+  for (let i = 1; i <= m; i++) {
+    for (let j = 1; j <= n; j++) {
+      dp[i][j] = a[i - 1] === b[j - 1]
+        ? dp[i - 1][j - 1]
+        : 1 + Math.min(dp[i - 1][j], dp[i][j - 1], dp[i - 1][j - 1])
+    }
+  }
+  return dp[m][n]
+}
+
+function collectDeclaredIdentifiers(code, lang) {
+  const ids = new Set()
+  if (lang === 'python') {
+    for (const m of code.matchAll(/import\s+[a-zA-Z0-9_.]+\s+as\s+([a-zA-Z_]\w*)/g)) ids.add(m[1])
+    for (const m of code.matchAll(/^import\s+([a-zA-Z_]\w*)/gm)) ids.add(m[1])
+    for (const m of code.matchAll(/from\s+[a-zA-Z0-9_.]+\s+import\s+([^\n]+)/g)) {
+      for (const item of m[1].split(',')) {
+        const asMatch = item.match(/\bas\s+([a-zA-Z_]\w*)/)
+        const name = (asMatch ? asMatch[1] : item).trim().split(/\s+/)[0]
+        if (/^[a-zA-Z_]\w*$/.test(name)) ids.add(name)
+      }
+    }
+    for (const m of code.matchAll(/(?:def|class)\s+([a-zA-Z_]\w*)/g)) ids.add(m[1])
+    for (const m of code.matchAll(/^([ \t]*)([a-zA-Z_]\w*)\s*(?:=|,|\bin\b)/gm)) ids.add(m[2])
+    for (const m of code.matchAll(/def\s+[a-zA-Z_]\w*\s*\(([^)]*)\)/g)) {
+      for (const p of m[1].split(',')) {
+        const pn = p.trim().replace(/^\*+/, '').split(/[=:]/)[0].trim()
+        if (/^[a-zA-Z_]\w*$/.test(pn)) ids.add(pn)
+      }
+    }
+  } else {
+    for (const m of code.matchAll(/\b(?:const|let|var|int|double|float|char|long|boolean|bool|String|auto|void|class|function)\s+([a-zA-Z_$]\w*)/g)) {
+      ids.add(m[1])
+    }
+  }
+  return [...ids]
+}
+
+function findClosestIdentifier(bad, candidates) {
+  if (!bad || !candidates?.length) return null
+  let best = null
+  let bestScore = Infinity
+  for (const cand of candidates) {
+    if (cand === bad) continue
+    const dist = editDistance(bad, cand)
+    const isPrefixMatch = bad.length >= 1 && cand.startsWith(bad) && cand.length - bad.length <= 3
+    const maxDist = Math.max(1, Math.min(2, Math.floor(Math.max(bad.length, cand.length) / 2)))
+    if (dist <= maxDist || isPrefixMatch) {
+      const score = isPrefixMatch ? dist - 0.5 : dist
+      if (score < bestScore) {
+        bestScore = score
+        best = cand
+      }
+    }
+  }
+  return best
+}
+
+function replaceOnReportedLineOrAll(code, lineNum, bad, good, isAttr = false) {
+  const escaped = bad.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+  const re = isAttr ? new RegExp(`\\.${escaped}\\b`, 'g') : new RegExp(`\\b${escaped}\\b`, 'g')
+  const repl = isAttr ? `.${good}` : good
+  const lines = code.split('\n')
+  if (lineNum && lineNum >= 1 && lineNum <= lines.length) {
+    const idx = lineNum - 1
+    if (re.test(lines[idx])) {
+      re.lastIndex = 0
+      lines[idx] = lines[idx].replace(re, repl)
+      return lines.join('\n')
+    }
+  }
+  return code.replace(re, repl)
+}
+
+function applyDiagnosticGuidedFixes(fixedCode, lang, diagText, explanationPoints) {
+  if (!diagText) return fixedCode
+
+  // 1. "Did you mean" hints (Python 3.11+ NameError/AttributeError, GCC/G++)
+  const lineHintMatch = diagText.match(/line\s+(\d+)|(?:\.c|\.cpp|\.java|\.py|\.js):(\d+)/i)
+  const reportedLine = lineHintMatch ? parseInt(lineHintMatch[1] || lineHintMatch[2], 10) : null
+
+  const pyNameDidYouMean = [...diagText.matchAll(/NameError:\s*name\s*'([^']+)'\s*is not defined\.\s*Did you mean:\s*'([^']+)'\??/gi)]
+  for (const m of pyNameDidYouMean) {
+    const [, bad, good] = m
+    const next = replaceOnReportedLineOrAll(fixedCode, reportedLine, bad, good, false)
+    if (next !== fixedCode) {
+      fixedCode = next
+      explanationPoints.push(`**Undefined Identifier (\`${bad}\` -> \`${good}\`)**: Fixed \`NameError\` on ${reportedLine ? `line ${reportedLine}` : 'usage'} by replacing \`${bad}\` with \`${good}\`.`)
+    }
+  }
+
+  const pyAttrDidYouMean = [...diagText.matchAll(/AttributeError:[^\n]*has no attribute\s*'([^']+)'\.\s*Did you mean:\s*'([^']+)'\??/gi)]
+  for (const m of pyAttrDidYouMean) {
+    const [, bad, good] = m
+    const next = replaceOnReportedLineOrAll(fixedCode, reportedLine, bad, good, true)
+    if (next !== fixedCode) {
+      fixedCode = next
+      explanationPoints.push(`**Attribute Typo (\`.${bad}\` -> \`.${good}\`)**: Replaced misspelled attribute with \`${good}\`.`)
+    }
+  }
+
+  const gccDidYouMean = [...diagText.matchAll(/(?:\.c|\.cpp):(\d+):(?:\d+:)?\s*error:\s*'([^']+)'\s*(?:was not declared|undeclared)[^\n]*did you mean\s*'([^']+)'/gi)]
+  for (const m of gccDidYouMean) {
+    const lineNum = parseInt(m[1], 10)
+    const bad = m[2]
+    const good = m[3]
+    const next = replaceOnReportedLineOrAll(fixedCode, lineNum, bad, good, false)
+    if (next !== fixedCode) {
+      fixedCode = next
+      explanationPoints.push(`**Undeclared Identifier (Line ${lineNum})**: Replaced \`${bad}\` with \`${good}\`.`)
+    }
+  }
+
+  // 2. Undefined name / ReferenceError / undeclared identifier without "Did you mean"
+  const undefinedPatterns = [
+    /NameError:\s*name\s*'([^']+)'\s*is not defined/gi,
+    /ReferenceError:\s*([a-zA-Z_$][\w$]*)\s*is not defined/gi,
+    /error:\s*'([^']+)'\s*(?:was not declared|undeclared)/gi,
+    /symbol:\s*(?:variable|method)\s+([a-zA-Z_$][\w$]*)/gi,
+  ]
+  const candidates = collectDeclaredIdentifiers(fixedCode, lang)
+  for (const re of undefinedPatterns) {
+    for (const m of diagText.matchAll(re)) {
+      const bad = m[1]
+      const closest = findClosestIdentifier(bad, candidates)
+      if (closest) {
+        const next = replaceOnReportedLineOrAll(fixedCode, reportedLine, bad, closest, false)
+        if (next !== fixedCode) {
+          fixedCode = next
+          explanationPoints.push(`**Identifier Resolution (\`${bad}\` -> \`${closest}\`)**: Matched undefined symbol \`${bad}\` to declared identifier \`${closest}\`.`)
+        }
+      }
+    }
+  }
+
+  return fixedCode
+}
+
 /**
  * Comprehensive deterministic multi-language bug fixer for offline / fallback use.
  * Handles C, C++, Java, Python, and JavaScript syntax, missing method names, headers, typos, and runtime bugs.
@@ -307,6 +451,9 @@ export function applyComprehensiveLocalFixes(code = '', language = '', targetFil
   const explanationPoints = []
   const classes = [...fixedCode.matchAll(/(?:abstract\s+)?(?:public\s+)?(?:class|interface|record|enum)\s+(\w+)/g)].map((m) => m[1])
   const diagText = (diagnostics || []).join('\n')
+
+  // Apply compiler/runtime diagnostic-guided fixes first (NameError, ReferenceError, Did you mean, etc.)
+  fixedCode = applyDiagnosticGuidedFixes(fixedCode, lang, diagText, explanationPoints)
 
   // Close unclosed block comment if C/C++/Java/JS
   if (lang !== 'python') {
@@ -862,6 +1009,43 @@ export function applyComprehensiveLocalFixes(code = '', language = '', targetFil
         fixedCode = `import ${mod}\n` + fixedCode
         explanationPoints.push(`**Missing Import**: Added \`import ${mod}\`.`)
       }
+    }
+
+    // Add standard scientific imports if alias is used without import (np/pd/plt)
+    const autoAliases = [
+      ['np', 'import numpy as np', 'numpy'],
+      ['pd', 'import pandas as pd', 'pandas'],
+      ['plt', 'import matplotlib.pyplot as plt', 'matplotlib'],
+    ]
+    for (const [alias, stmt, lib] of autoAliases) {
+      if (new RegExp(`\\b${alias}\\.[a-zA-Z_]`).test(fixedCode) && !new RegExp(`\\b(?:import\\s+${lib}|as\\s+${alias}\\b)`).test(fixedCode) && !new RegExp(`^\\s*${alias}\\s*=`, 'm').test(fixedCode)) {
+        fixedCode = `${stmt}\n` + fixedCode
+        explanationPoints.push(`**Missing Import**: Added \`${stmt}\` for \`${alias}.\`.`)
+      }
+    }
+
+    // Fix misspelled/truncated module alias calls statically (e.g. `import numpy as np` followed by `n.array(...)`)
+    const importedAliases = [...fixedCode.matchAll(/import\s+[a-zA-Z0-9_.]+\s+as\s+([a-zA-Z_]\w*)/g)].map((m) => m[1])
+    if (importedAliases.length > 0) {
+      const definedPyNames = new Set(collectDeclaredIdentifiers(fixedCode, 'python'))
+      const pyBuiltins = new Set(['self', 'cls', 'super', 'str', 'int', 'float', 'list', 'dict', 'set', 'tuple'])
+      const lines = fixedCode.split('\n')
+      let changedAlias = false
+      for (let i = 0; i < lines.length; i++) {
+        const trimmed = lines[i].trim()
+        if (!trimmed || trimmed.startsWith('#') || trimmed.startsWith('import ') || trimmed.startsWith('from ')) continue
+        lines[i] = lines[i].replace(/\b([a-zA-Z_]\w*)\.(?=[a-zA-Z_]\w*\s*\()/g, (full, ident) => {
+          if (definedPyNames.has(ident) || pyBuiltins.has(ident)) return full
+          const match = importedAliases.find((al) => al !== ident && (al.startsWith(ident) || editDistance(ident, al) <= 1))
+          if (match) {
+            changedAlias = true
+            explanationPoints.push(`**Import Alias Fix (Line ${i + 1})**: Corrected \`${ident}.\` to \`${match}.\` matching \`import ... as ${match}\`.`)
+            return `${match}.`
+          }
+          return full
+        })
+      }
+      if (changedAlias) fixedCode = lines.join('\n')
     }
 
     fixedCode = balanceDelimiters(fixedCode, explanationPoints)

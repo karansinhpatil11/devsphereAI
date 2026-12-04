@@ -581,8 +581,8 @@ function parseGeminiOutput(raw) {
     let content = raw.replace(primary.full, '').trim()
     // Strip trailing empty section headers / horizontal rules left behind after removing the code block
     content = content
-      .replace(/(?:\n|\r\n|\s)*(?:---+|\*\*\*+)\s*(?:\n|\r\n|\s)*(?:#{1,6}\s*[^\n]*(?:code|fixed|corrected|solution|file)[^\n]*\s*)?$/i, '')
-      .replace(/(?:\n|\r\n|\s)*#{1,6}\s*[^\n]*(?:code|fixed|corrected|solution|file)[^\n]*\s*$/i, '')
+      .replace(/(?:\n|\r\n|\s)*(?:---+|\*\*\*+)\s*(?:\n|\r\n|\s)*(?:(?:#{1,6}|\d+\.)\s*[^\n]*(?:code|fixed|corrected|solution|file)[^\n]*\s*)?$/i, '')
+      .replace(/(?:\n|\r\n|\s)*(?:#{1,6}|\d+\.)\s*(?:\*\*)?[^\n]*(?:code|fixed|corrected|solution|file)[^\n]*(?:\*\*)?\s*:?\s*$/i, '')
       .trim()
     return {
       content: normalizeMarkdownText(content) || 'Here is the corrected code with the detected issues resolved:',
