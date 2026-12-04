@@ -21,15 +21,25 @@ if (!process.env.GEMINI_API_KEY && !process.env.GOOGLE_API_KEY) {
   dotenv.config({ path: path.resolve(__aiDir, '../../.env') })
 }
 
-// Support GEMINI_API_KEY, GOOGLE_API_KEY, or legacy OPENAI_API_KEY
-const apiKey = process.env.GEMINI_API_KEY || process.env.GOOGLE_API_KEY || process.env.OPENAI_API_KEY
+// Support GEMINI_API_KEY, GOOGLE_API_KEY, or legacy OPENAI_API_KEY (strip accidental quotes/whitespace from dashboard env paste)
+const rawApiKey = process.env.GEMINI_API_KEY || process.env.GOOGLE_API_KEY || process.env.OPENAI_API_KEY || ''
+const apiKey = rawApiKey.trim().replace(/^["']|["']$/g, '')
 
 let ai = null
+let lastGeminiError = null
 if (apiKey) {
   try {
     ai = new GoogleGenAI({ apiKey })
   } catch (err) {
+    lastGeminiError = err.message
     console.warn('[Gemini Init Warning]', err.message)
+  }
+}
+
+export function getAIHealthStatus() {
+  return {
+    configured: !!(ai && apiKey && !apiKey.includes('your_') && apiKey.length >= 10),
+    lastError: lastGeminiError,
   }
 }
 
@@ -133,10 +143,12 @@ async function generateContentWithFallback({ model, contents, config = {}, timeo
 
       const text = extractResponseText(response)
       if (text && text.trim()) {
+        lastGeminiError = null
         return { text, modelUsed: candidateModel }
       }
     } catch (err) {
       lastErr = err
+      lastGeminiError = `${candidateModel}: ${(err.message || '').slice(0, 160)}`
       console.warn(`[Gemini Fallback Notice] Model ${candidateModel} failed: ${err.message?.slice(0, 140)}`)
     }
   }

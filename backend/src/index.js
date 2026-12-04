@@ -28,6 +28,7 @@ import docRoutes from './routes/docRoutes.js'
 import compilerRoutes from './routes/compilerRoutes.js'
 import { apiLimiter, aiLimiter, requestLogger } from './middleware/rateLimiter.js'
 import { connectDB, isDBConnected } from './config/db.js'
+import { getAIHealthStatus } from './services/aiService.js'
 
 // Connect to MongoDB
 connectDB()
@@ -127,6 +128,7 @@ app.use('/api/compiler', compilerRoutes)
 app.get('/api/health', (req, res) => {
   const rawUri = process.env.MONGODB_URI || 'mongodb://localhost:27017/'
   const maskedUri = rawUri.replace(/\/\/([^:]+):([^@]+)@/, '//***:***@')
+  const aiStatus = getAIHealthStatus()
   return res.json({
     status: 'ok',
     timestamp: new Date().toISOString(),
@@ -134,7 +136,8 @@ app.get('/api/health', (req, res) => {
     dbUri: maskedUri,
     aiProvider: 'Google Gemini',
     aiModel: process.env.GEMINI_MODEL || 'gemini-3.8-flash',
-    aiConfigured: !!(process.env.GEMINI_API_KEY || process.env.GOOGLE_API_KEY || (process.env.OPENAI_API_KEY && !process.env.OPENAI_API_KEY.includes('your_'))),
+    aiConfigured: aiStatus.configured,
+    ...(aiStatus.lastError ? { aiLastError: aiStatus.lastError } : {}),
     githubConfigured: !!(process.env.GITHUB_TOKEN && !process.env.GITHUB_TOKEN.includes('your_')),
     authEnabled: true
   })

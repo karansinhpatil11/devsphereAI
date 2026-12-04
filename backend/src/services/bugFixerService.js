@@ -158,9 +158,14 @@ export async function runSyntaxAndCompilerCheck(code = '', language = '', filena
       const tmpFile = path.join(tmpRoot, `devsphere_pychk_${Date.now()}_${Math.random().toString(36).slice(2)}.py`)
       fs.writeFileSync(tmpFile, code, 'utf8')
       const pyScript = 'import ast,sys; ast.parse(open(sys.argv[1], encoding="utf-8").read())'
-      let res = await runExec('python3', ['-c', pyScript, tmpFile], { timeout: 2500 })
-      if (!res.available) {
-        res = await runExec('python', ['-c', pyScript, tmpFile], { timeout: 2500 })
+      const pyCandidates = process.platform === 'win32' ? ['py', 'python3', 'python'] : ['python3', 'python']
+      let res = { available: false, ok: false, output: '' }
+      for (const pyBin of pyCandidates) {
+        const attempt = await runExec(pyBin, ['-c', pyScript, tmpFile], { timeout: 2500 })
+        if (attempt.available && !attempt.output.includes('Python was not found')) {
+          res = attempt
+          break
+        }
       }
       try { fs.unlinkSync(tmpFile) } catch { }
       if (res.available && !res.output.includes('Python was not found')) {
@@ -278,7 +283,9 @@ function balanceDelimiters(code, explanationPoints) {
           const lClose = (cleanLine.match(/\)/g) || []).length
           if (lOpen > lClose) {
             const add = Math.min(lOpen - lClose, remaining)
-            if (lines[i].trimEnd().endsWith(';')) {
+            if (/\s*\{\s*$/.test(lines[i])) {
+              lines[i] = lines[i].replace(/\s*\{\s*$/, ')'.repeat(add) + ' {')
+            } else if (lines[i].trimEnd().endsWith(';')) {
               lines[i] = lines[i].replace(/;\s*$/, ')'.repeat(add) + ';')
             } else {
               lines[i] = lines[i] + ')'.repeat(add)
@@ -305,9 +312,11 @@ function editDistance(a, b) {
   for (let j = 0; j <= n; j++) dp[0][j] = j
   for (let i = 1; i <= m; i++) {
     for (let j = 1; j <= n; j++) {
-      dp[i][j] = a[i - 1] === b[j - 1]
-        ? dp[i - 1][j - 1]
-        : 1 + Math.min(dp[i - 1][j], dp[i][j - 1], dp[i - 1][j - 1])
+      const cost = a[i - 1] === b[j - 1] ? 0 : 1
+      dp[i][j] = Math.min(dp[i - 1][j] + 1, dp[i][j - 1] + 1, dp[i - 1][j - 1] + cost)
+      if (i > 1 && j > 1 && a[i - 1] === b[j - 2] && a[i - 2] === b[j - 1]) {
+        dp[i][j] = Math.min(dp[i][j], dp[i - 2][j - 2] + 1)
+      }
     }
   }
   return dp[m][n]
@@ -334,11 +343,86 @@ function collectDeclaredIdentifiers(code, lang) {
       }
     }
   } else {
-    for (const m of code.matchAll(/\b(?:const|let|var|int|double|float|char|long|boolean|bool|String|auto|void|class|function)\s+([a-zA-Z_$]\w*)/g)) {
+    for (const m of code.matchAll(/\b(?:const|let|var|int|double|float|char|long|short|unsigned|size_t|boolean|bool|String|auto|void|class|function|struct)\s+(?:[a-zA-Z_]\w*::)?([a-zA-Z_$]\w*)/g)) {
+      ids.add(m[1])
+    }
+    // Extract function parameter names (JS, C, C++, Java)
+    for (const m of code.matchAll(/(?:function\s+[a-zA-Z_$]\w*|[\w<>\[\]*&]+\s+[a-zA-Z_$]\w*)\s*\(([^){};]+)\)\s*\{/g)) {
+      for (const p of m[1].split(',')) {
+        const clean = p.trim().split('=')[0].trim().replace(/\[\]$/, '')
+        const parts = clean.split(/\s+/)
+        const pname = (parts[parts.length - 1] || '').replace(/^[*&]+/, '')
+        if (/^[a-zA-Z_$]\w*$/.test(pname) && !['void', 'args', 'int', 'char', 'float', 'double', 'bool', 'String'].includes(pname)) {
+          ids.add(pname)
+        }
+      }
+    }
+    for (const m of code.matchAll(/\bimport\s+([a-zA-Z_$]\w*)\s+from\b/g)) {
       ids.add(m[1])
     }
   }
   return [...ids]
+}
+
+const LANG_RESERVED_AND_BUILTINS = new Set([
+  'if', 'else', 'elif', 'for', 'while', 'do', 'switch', 'case', 'default', 'break', 'continue', 'return',
+  'try', 'catch', 'finally', 'throw', 'throws', 'new', 'delete', 'typeof', 'instanceof', 'void', 'in', 'of',
+  'const', 'let', 'var', 'function', 'async', 'await', 'class', 'extends', 'implements', 'interface', 'struct',
+  'enum', 'public', 'private', 'protected', 'static', 'final', 'virtual', 'inline', 'using', 'namespace', 'std',
+  'import', 'export', 'from', 'package', 'include', 'define', 'int', 'float', 'double', 'char', 'long', 'short',
+  'unsigned', 'signed', 'bool', 'boolean', 'byte', 'String', 'string', 'auto', 'size_t', 'true', 'false', 'null',
+  'nullptr', 'NULL', 'undefined', 'NaN', 'Infinity', 'this', 'super', 'self', 'cls', 'None', 'True', 'False',
+  'console', 'Math', 'JSON', 'Object', 'Array', 'Number', 'Boolean', 'Date', 'Promise', 'RegExp', 'Error', 'Map',
+  'Set', 'parseInt', 'parseFloat', 'isNaN', 'setTimeout', 'setInterval', 'fetch', 'document', 'window', 'process',
+  'require', 'module', 'exports', 'globalThis', 'System', 'out', 'err', 'Arrays', 'Collections', 'List', 'ArrayList',
+  'HashMap', 'HashSet', 'Scanner', 'Integer', 'Double', 'printf', 'scanf', 'puts', 'getchar', 'putchar', 'fgets',
+  'malloc', 'calloc', 'realloc', 'free', 'exit', 'atoi', 'atof', 'rand', 'srand', 'abs', 'sqrt', 'pow', 'strlen',
+  'strcmp', 'strcpy', 'strcat', 'memset', 'memcpy', 'cout', 'cin', 'cerr', 'endl', 'vector', 'sort', 'reverse',
+  'min', 'max', 'find', 'print', 'len', 'range', 'enumerate', 'zip', 'sum', 'sorted', 'reversed', 'type', 'input',
+  'open', 'int', 'str', 'list', 'dict', 'set', 'tuple', 'main', 'args', 'FILE',
+])
+
+function repairStaticIdentifierTypos(code, lang, explanationPoints) {
+  const candidates = collectDeclaredIdentifiers(code, lang).filter((c) => c.length >= 2 && !LANG_RESERVED_AND_BUILTINS.has(c))
+  if (candidates.length === 0) return code
+
+  const lines = code.split('\n')
+  let changed = false
+  for (let i = 0; i < lines.length; i++) {
+    const trimmed = lines[i].trim()
+    if (!trimmed || trimmed.startsWith('//') || trimmed.startsWith('#') || trimmed.startsWith('/*') || trimmed.startsWith('*')) continue
+    if (/^(?:import|from|package|using)\b/.test(trimmed)) continue
+
+    // Mask strings and member property names (.prop) so we only inspect standalone/receiver identifiers
+    const masked = lines[i]
+      .replace(/(["'`])(?:\\.|(?!\1).)*\1/g, (s) => ' '.repeat(s.length))
+      .replace(/\.[a-zA-Z_$]\w*/g, (s) => '.' + ' '.repeat(s.length - 1))
+
+    // Also skip declaration LHS names on lines that declare variables/functions
+    const declNameMatch = lines[i].match(/\b(?:const|let|var|int|double|float|char|long|short|bool|boolean|String|auto|def|function|class|struct)\s+([a-zA-Z_$]\w*)/)
+    const declName = declNameMatch ? declNameMatch[1] : null
+
+    const tokens = [...masked.matchAll(/\b([a-zA-Z_$]\w*)\b/g)]
+    // Walk right-to-left on this line so indices stay accurate
+    for (let t = tokens.length - 1; t >= 0; t--) {
+      const tok = tokens[t][1]
+      const idx = tokens[t].index
+      if (tok.length < 2 || tok === declName) continue
+      if (LANG_RESERVED_AND_BUILTINS.has(tok) || candidates.includes(tok)) continue
+      // Skip function calls like foo(...) unless foo looks like a typo of a declared function
+      const afterChar = lines[i].slice(idx + tok.length).trimStart()[0]
+      if (afterChar === ':' && lang !== 'python') continue
+
+      const matches = candidates.filter((c) => editDistance(tok, c) === 1 && Math.abs(tok.length - c.length) <= 1)
+      if (matches.length === 1) {
+        const good = matches[0]
+        lines[i] = lines[i].slice(0, idx) + good + lines[i].slice(idx + tok.length)
+        explanationPoints.push(`**Identifier Typo (Line ${i + 1})**: Corrected undeclared identifier \`${tok}\` to \`${good}\`.`)
+        changed = true
+      }
+    }
+  }
+  return changed ? lines.join('\n') : code
 }
 
 function findClosestIdentifier(bad, candidates) {
@@ -558,10 +642,10 @@ export function applyComprehensiveLocalFixes(code = '', language = '', targetFil
         !trimmed.endsWith('\\') &&
         !/^(if|else|for|while|switch|case|default|do)\b/.test(trimmed) &&
         !/^\s*(?:static\s+|const\s+|inline\s+)*(?:int|void|char|float|double|long|short|unsigned|bool)\s+[a-zA-Z_]\w*\s*\([^;]*$/.test(cur) &&
-        (/^(?:printf|scanf|puts|getchar|free|exit)\s*\(/.test(trimmed) ||
+        (/^(?:printf|scanf|puts|getchar|free|exit|[a-zA-Z_]\w*\s*\([^;{]*\)$)/.test(trimmed) ||
           /^(?:return|break|continue)\b/.test(trimmed) ||
           /^[a-zA-Z_]\w*(?:\[[^\]]+\])?\s*(?:[+\-*/]?=|\+\+|--)/.test(trimmed) ||
-          /^(?:int|float|double|char|long|short|bool)\s+[a-zA-Z_]/.test(trimmed))
+          /^(?:int|float|double|char|long|short|bool|unsigned|size_t)\s+[a-zA-Z_]/.test(trimmed))
       ) {
         explanationPoints.push(`**Missing Semicolon (Line ${idx + 1})**: Added trailing \`;\`.`)
         return cur + ';'
@@ -668,9 +752,10 @@ export function applyComprehensiveLocalFixes(code = '', language = '', targetFil
         !/^(if|else|for|while|switch|case|default|do|class|struct|public|private|protected)\b/.test(trimmed) &&
         !/^\s*(?:static\s+|const\s+|inline\s+|virtual\s+)*(?:int|void|char|float|double|long|short|bool|auto|string)\s+[a-zA-Z_]\w*\s*\([^;]*$/.test(cur) &&
         (/^(?:cout|std::cout|cin|std::cin)\s*[<>]/.test(trimmed) ||
-          /^(?:return|break|continue)\b/.test(trimmed) ||
+          /^(?:return|break|continue|using\s+namespace)\b/.test(trimmed) ||
           /^[a-zA-Z_]\w*(?:\[[^\]]+\])?\s*(?:[+\-*/]?=|\+\+|--)/.test(trimmed) ||
-          /^(?:int|float|double|char|long|short|bool|string|auto|vector|map|set)\b/.test(trimmed))
+          /^(?:int|float|double|char|long|short|bool|string|std::string|std::vector|auto|vector|map|set)\b/.test(trimmed) ||
+          /^[a-zA-Z_]\w*\s*\([^;{]*\)$/.test(trimmed))
       ) {
         explanationPoints.push(`**Missing Semicolon (Line ${idx + 1})**: Added trailing \`;\`.`)
         return cur + ';'
@@ -1102,6 +1187,9 @@ export function applyComprehensiveLocalFixes(code = '', language = '', targetFil
 
     fixedCode = balanceDelimiters(fixedCode, explanationPoints)
   }
+
+  // Static undefined/typo identifier pass across all 5 languages (catches e.g. `nme`->`name`, `ar`->`arr`, `totl`->`total`)
+  fixedCode = repairStaticIdentifierTypos(fixedCode, lang, explanationPoints)
 
   if (diagText && explanationPoints.length === 0) {
     explanationPoints.push(`**Compiler Diagnostics Audited**:\n\`\`\`text\n${diagText}\n\`\`\``)
