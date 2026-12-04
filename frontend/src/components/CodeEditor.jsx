@@ -441,6 +441,7 @@ export default function CodeEditor({ tabId }) {
                   ref={highlightRef}
                   aria-hidden="true"
                   className="absolute inset-0 p-3 font-mono text-xs leading-6 overflow-hidden whitespace-pre pointer-events-none select-none m-0 border-none bg-transparent"
+                  style={{ fontVariantLigatures: 'none', tabSize: 4 }}
                   dangerouslySetInnerHTML={{ __html: highlightMatrixCode(code) }}
                 />
 
@@ -452,6 +453,7 @@ export default function CodeEditor({ tabId }) {
                   onKeyDown={handleKeyDown}
                   onScroll={handleScroll}
                   spellCheck={false}
+                  style={{ fontVariantLigatures: 'none', tabSize: 4 }}
                   className="absolute inset-0 p-3 font-mono text-xs leading-6 resize-none outline-none overflow-auto whitespace-pre border-none bg-transparent text-transparent caret-[#00ff88] selection:bg-[#00ff88]/30 z-10"
                 />
               </div>

@@ -82,9 +82,13 @@ async function runJudge0CompileCheck(lang, code) {
   if (!langId) return null
 
   try {
+    const payload = { language_id: langId, source_code: code, stdin: '' }
+    if (lang === 'c' || lang === 'cpp') {
+      payload.compiler_options = '-Werror=float-conversion'
+    }
     const res = await axios.post(
       'https://ce.judge0.com/submissions?base64_encoded=false&wait=true',
-      { language_id: langId, source_code: code, stdin: '' },
+      payload,
       { timeout: 4500 }
     )
     const data = res.data || {}
@@ -178,7 +182,9 @@ export async function runSyntaxAndCompilerCheck(code = '', language = '', filena
     } else if (lang === 'c' || lang === 'cpp') {
       const ext = lang === 'cpp' ? '.cpp' : '.c'
       const compiler = lang === 'cpp' ? 'g++' : 'gcc'
-      const args = lang === 'cpp' ? ['-std=c++17', '-fsyntax-only', '-Wall'] : ['-fsyntax-only', '-Wall']
+      const args = lang === 'cpp'
+        ? ['-std=c++17', '-fsyntax-only', '-Wall', '-Werror=float-conversion']
+        : ['-fsyntax-only', '-Wall', '-Werror=float-conversion']
       const tmpFile = path.join(tmpRoot, `devsphere_cchk_${Date.now()}_${Math.random().toString(36).slice(2)}${ext}`)
       fs.writeFileSync(tmpFile, code, 'utf8')
       const res = await runExec(compiler, [...args, tmpFile], { timeout: 3000 })
@@ -1186,6 +1192,21 @@ export function applyComprehensiveLocalFixes(code = '', language = '', targetFil
       .join('\n')
 
     fixedCode = balanceDelimiters(fixedCode, explanationPoints)
+  }
+
+  // Static type-narrowing fix across C / C++ / Java (e.g. `int num = 3.1;` -> `double num = 3.1;`)
+  if (lang === 'c' || lang === 'cpp' || lang === 'java') {
+    fixedCode = fixedCode.replace(
+      /^([ \t]*)(?:int|short|long|byte)\s+([a-zA-Z_]\w*)\s*=\s*(-?\d+\.\d+(?:[fFdD])?)\s*;/gm,
+      (full, indent, varName, litVal, offset) => {
+        const nextType = /[fF]$/.test(litVal) ? 'float' : 'double'
+        const lineNum = fixedCode.slice(0, offset).split('\n').length
+        explanationPoints.push(
+          `**Type Narrowing Fix (Line ${lineNum})**: Changed \`${varName}\` type to \`${nextType}\` so floating-point literal \`${litVal}\` is stored without truncation.`
+        )
+        return `${indent}${nextType} ${varName} = ${litVal};`
+      }
+    )
   }
 
   // Static undefined/typo identifier pass across all 5 languages (catches e.g. `nme`->`name`, `ar`->`arr`, `totl`->`total`)

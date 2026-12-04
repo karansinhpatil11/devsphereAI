@@ -473,17 +473,22 @@ async function runViaJudge0(language, code, stdin = '') {
     rs: 73,
   }
 
-  const langId = judge0Map[language.toLowerCase()]
+  const norm = language.toLowerCase()
+  const langId = judge0Map[norm]
   if (!langId) return null
 
   const startTime = Date.now()
+  const payload = {
+    language_id: langId,
+    source_code: code,
+    stdin: stdin || '',
+  }
+  if (norm === 'c' || norm === 'cpp' || norm === 'c++') {
+    payload.compiler_options = '-Werror=float-conversion'
+  }
   const res = await axios.post(
     'https://ce.judge0.com/submissions?base64_encoded=false&wait=true',
-    {
-      language_id: langId,
-      source_code: code,
-      stdin: stdin || '',
-    },
+    payload,
     { timeout: 7000 }
   )
 
@@ -510,9 +515,9 @@ async function runViaJudge0(language, code, stdin = '') {
  */
 async function runViaWandbox(language, code, stdin = '') {
   const wandboxMap = {
-    cpp: { compiler: 'gcc-head', raw: '-std=c++17\n-lm\n-pthread' },
-    'c++': { compiler: 'gcc-head', raw: '-std=c++17\n-lm\n-pthread' },
-    c: { compiler: 'gcc-head-c', raw: '-lm\n-pthread' },
+    cpp: { compiler: 'gcc-head', raw: '-std=c++17\n-lm\n-pthread\n-Werror=float-conversion' },
+    'c++': { compiler: 'gcc-head', raw: '-std=c++17\n-lm\n-pthread\n-Werror=float-conversion' },
+    c: { compiler: 'gcc-head-c', raw: '-lm\n-pthread\n-Werror=float-conversion' },
     rust: { compiler: 'rust-head' },
     rs: { compiler: 'rust-head' },
     go: { compiler: 'go-head' },
