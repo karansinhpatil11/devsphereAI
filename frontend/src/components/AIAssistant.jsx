@@ -330,6 +330,17 @@ function detectTaskIntent(prompt, activeFile = null) {
     return { type: 'bug_scan' }
   }
 
+  // 5c. Explain Code Intent (Routes directly to AI Chat to explain active editor code logic & flow)
+  if (
+    (/\b(?:explain|walk\s*through|describe|summarize|understand)\b/i.test(lower) &&
+      (/\b(?:code|program|script|file|function|method|class|logic|flow|it|this|that)\b/i.test(lower) ||
+        /\b[a-zA-Z0-9_\-\.]+\.(?:java|py|js|cpp|c)\b/i.test(lower) ||
+        /^(?:explain|walk\s*through|describe|summarize)\b/i.test(lower))) ||
+    /\b(?:logic|execution\s+flow|code\s+flow|flow\s+of\s+(?:the\s+)?code|how\s+does\s+(?:this|the|my)\s+code\s+work)\b/i.test(lower)
+  ) {
+    return { type: 'explain' }
+  }
+
   // 6. Code Modification (Active File)
   const isModifyPrompt = /\b(?:modify|update|edit|change|clean|optimize|improve|rewrite|add\s+(?:a\s+)?(?:function|method|logging|error\s+handling|null\s+checks?))\b/i.test(lower)
 
@@ -619,11 +630,13 @@ export default function AIAssistant() {
   const handleCodingAction = async (action, promptText = '') => {
     let activeFile = getActiveFileInfo()
     if (!activeFile.code || !activeFile.code.trim()) {
-      if (action === 'fix_bugs') {
+      if (action === 'fix_bugs' || action === 'explain') {
         setActiveMode('chat')
         addChatMessage({
           role: 'assistant',
-          content: `Please open or write code in the **Code Editor** first (e.g. \`.c\`, \`.cpp\`, \`.java\`, \`.py\`, or \`.js\`), then click **Fix Bugs** so I can analyze it and suggest the fixed code.`,
+          content: action === 'explain'
+            ? `Please open or write code in the **Code Editor** first (e.g. \`.c\`, \`.cpp\`, \`.java\`, \`.py\`, or \`.js\`), then click **Explain Code** so I can explain its logic and execution flow.`
+            : `Please open or write code in the **Code Editor** first (e.g. \`.c\`, \`.cpp\`, \`.java\`, \`.py\`, or \`.js\`), then click **Fix Bugs** so I can analyze it and suggest the fixed code.`,
         })
         return
       }
@@ -634,10 +647,48 @@ export default function AIAssistant() {
     }
 
     let displayPrompt = ''
-    if (action === 'explain') displayPrompt = `Explain the active ${activeFile.name} code in detail.`
+    if (action === 'explain') displayPrompt = `Explain the code logic and execution flow of ${activeFile.name} in detail.`
     else if (action === 'fix_bugs') displayPrompt = `Scan ${activeFile.name}, identify any errors or missing statements, and suggest the corrected code.`
     else if (action === 'refactor') displayPrompt = `Refactor ${activeFile.name} with clean architecture and best practices.`
     else if (action === 'generate_tests') displayPrompt = `Generate unit test suite for ${activeFile.name}.`
+
+    // Route Explain Code & Fix Bugs directly into AI Agent Chat
+    if (action === 'explain') {
+      setActiveMode('chat')
+      setCodingResult(null)
+      setAiTyping(true)
+      addChatMessage({
+        role: 'user',
+        content: promptText || `Explain code logic & execution flow of \`${activeFile.name}\` (${activeFile.lang?.toUpperCase()})`,
+      })
+
+      try {
+        const res = await codingAssist({
+          action: 'explain',
+          code: activeFile.code,
+          language: activeFile.lang,
+          filename: activeFile.name,
+          prompt: promptText || displayPrompt,
+          model: localModel,
+          temperature: aiTemperature,
+        })
+        const data = res.data || {}
+        addChatMessage({
+          role: 'assistant',
+          thought: data.thought || `Analyzed logic and execution flow of ${activeFile.name} (${activeFile.lang?.toUpperCase()}).`,
+          content: data.content || `Could not explain \`${activeFile.name}\`.`,
+          targetFile: data.targetFile || activeFile.name,
+        })
+      } catch (err) {
+        addChatMessage({
+          role: 'assistant',
+          content: `Error explaining \`${activeFile.name}\`: ${err.response?.data?.error || err.message}`,
+        })
+      } finally {
+        setAiTyping(false)
+      }
+      return
+    }
 
     // Route Fix Bugs directly into AI Agent Chat as requested
     if (action === 'fix_bugs') {
@@ -1089,6 +1140,34 @@ export default function AIAssistant() {
           thought: `Audited ${activeFile.name} with Bug Scanner. Identified errors and calculated code health score: ${scanData.healthScore}/100.`,
           content: `🛡️ **Bug Scan Report: \`${activeFile.name}\`** (Health Score: **${scanData.healthScore} / 100**)\n\n${scanData.summary || 'Code analysis complete.'}${issueList}\n\n💡 *Note: The Bug Scan option only describes errors and scores code. To automatically fix these issues, use the **Fix Bug** option.*`,
           targetFile: activeFile.name,
+        })
+        return
+      }
+
+      // 7a. EXPLAIN CODE TASK (Explains active editor code logic & execution flow in AI Chat)
+      if (taskIntent.type === 'explain') {
+        if (!activeFile.code || !activeFile.code.trim()) {
+          addChatMessage({
+            role: 'assistant',
+            content: `Please open or write code in the **Code Editor** first (e.g. \`.c\`, \`.cpp\`, \`.java\`, \`.py\`, or \`.js\`), then ask me to explain it so I can trace its logic and execution flow.`,
+          })
+          return
+        }
+        const explainRes = await codingAssist({
+          action: 'explain',
+          code: activeFile.code,
+          language: activeFile.lang,
+          filename: activeFile.name,
+          prompt: message,
+          model: localModel,
+          temperature: aiTemperature,
+        })
+        const explainData = explainRes.data || {}
+        addChatMessage({
+          role: 'assistant',
+          thought: explainData.thought || `Analyzed code logic and execution flow of ${activeFile.name}.`,
+          content: explainData.content || `Completed code explanation for \`${activeFile.name}\`.`,
+          targetFile: explainData.targetFile || activeFile.name,
         })
         return
       }

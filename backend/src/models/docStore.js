@@ -3,88 +3,19 @@ import { Documentation } from './schemas.js'
 import { isDBConnected } from '../config/db.js'
 
 // ── In-Memory Documentation Store (with MongoDB Sync) ───────────
-const docs = new Map([
-  [
-    'doc-1',
-    {
-      id: 'doc-1',
-      title: 'Project Architecture & Design',
-      category: 'Architecture',
-      content: `# Project Architecture & System Overview
+const docs = new Map()
 
-## 1. System Layers
-- **Frontend Layer**: React 18 with Tailwind CSS, delivering a dark-mode developer IDE workspace with DiffViewer, File Explorer, Terminal, and AI Assistant.
-- **Backend API**: Node.js with Express & Socket.IO providing secure REST endpoints, JWT authentication, and session handling.
-- **AI Agent Layer**: Powered by **Google Gemini 3.8 Flash** via \`@google/genai\` with multi-turn prompt engineering, code synthesis, and diff analysis.
-- **MCP Protocol / GitHub Integration**: Connects to the GitHub REST API for repository inspection, branch management, pull requests, and unified/split diff rendering.
+const LEGACY_SEED_DOC_IDS = ['doc-1', 'doc-2', 'doc-3']
 
-## 2. Authentication flow
-- Uses JWT access tokens (signed with HMAC-SHA256) and optional refresh rotation.
-- Supports guest mode alongside registered developer profiles.`,
-      tags: ['overview', 'architecture', 'react', 'nodejs', 'gemini'],
-      updatedAt: new Date(Date.now() - 3600000).toISOString(),
-    },
-  ],
-  [
-    'doc-2',
-    {
-      id: 'doc-2',
-      title: 'Google Gemini AI Integration Guide',
-      category: 'AI & Models',
-      content: `# Google Gemini Integration Guide
-
-## Overview
-The AI assistant uses **Gemini 3.8 Flash (Free Tier)**.
-
-### Model Parameters:
-- Model code: \`gemini-3.8-flash\`
-- Token input limit: 1,048,576 tokens
-- System instruction: Injected as an IDE assistant persona that outputs structured actions (\`Apply Code\`, \`Create PR\`).
-
-### Available Free Models:
-- \`gemini-3.8-flash\` (Primary default)
-- \`gemini-2.5-flash\`
-- \`gemini-2.0-flash\`
-- \`gemini-1.5-flash\`
-
-### Configuration in backend/.env:
-\`\`\`env
-GEMINI_API_KEY=your_key_here
-GEMINI_MODEL=gemini-3.8-flash
-\`\`\``,
-      tags: ['gemini', 'ai', 'models', 'free-tier'],
-      updatedAt: new Date().toISOString(),
-    },
-  ],
-  [
-    'doc-3',
-    {
-      id: 'doc-3',
-      title: 'GitHub & PR Diff Workflow',
-      category: 'GitHub',
-      content: `# GitHub PR Diff & Code Review Workflow
-
-## Pull Request #452
-- **Issue**: Data fetch issues and NullPointerException handling in \`AppService.java\`.
-- **Solution**: Refactor to Java 8+ \`Optional<Data>\` and handle repository failures gracefully.
-- **Diff format**: Side-by-side split diff with synchronized line scrolling and syntax highlighting.
-
-## Actions available in AI Chat:
-- **Apply Code**: Instantly copies the recommended code block to your clipboard.
-- **Create PR**: Prepares and pushes pull request metadata via GitHub API.`,
-      tags: ['github', 'diff', 'pull-request', 'code-review'],
-      updatedAt: new Date().toISOString(),
-    },
-  ],
-])
-
-// Hydrate from MongoDB or seed defaults
+// Hydrate from MongoDB (never seed mock defaults on login)
 async function hydrateDocsFromDB() {
   if (!isDBConnected()) return
   try {
+    await Documentation.deleteMany({ docId: { $in: LEGACY_SEED_DOC_IDS } }).catch(() => {})
+
     const dbDocs = await Documentation.find({}).lean()
+    docs.clear()
     if (dbDocs && dbDocs.length > 0) {
-      docs.clear()
       for (const d of dbDocs) {
         docs.set(d.docId, {
           id: d.docId,
@@ -96,18 +27,6 @@ async function hydrateDocsFromDB() {
         })
       }
       console.log(`📦 Hydrated ${dbDocs.length} documentation files from MongoDB`)
-    } else {
-      for (const doc of docs.values()) {
-        await Documentation.create({
-          docId: doc.id,
-          title: doc.title,
-          category: doc.category,
-          content: doc.content,
-          tags: doc.tags,
-          projectId: 'default',
-        })
-      }
-      console.log('📦 Seeded initial documentation to MongoDB')
     }
   } catch (err) {
     console.warn('Could not sync documentation with MongoDB:', err.message)

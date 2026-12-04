@@ -3,87 +3,24 @@ import { Task, Issue } from './schemas.js'
 import { isDBConnected } from '../config/db.js'
 
 // ── In-Memory Tasks Store (with MongoDB Sync) ───────────────────
-const tasks = new Map([
-  [
-    'task-1',
-    {
-      id: 'task-1',
-      title: 'Fix NullPointerException in AppService',
-      description: 'Refactor getData() method to use Java Optional to safely handle nullable returns.',
-      status: 'in-progress', // 'todo' | 'in-progress' | 'done'
-      priority: 'high',     // 'low' | 'medium' | 'high'
-      assignee: 'DevUser',
-      createdAt: new Date(Date.now() - 86400000).toISOString(),
-      updatedAt: new Date().toISOString(),
-    },
-  ],
-  [
-    'task-2',
-    {
-      id: 'task-2',
-      title: 'Setup Gemini 3.8 Flash AI Integration',
-      description: 'Integrate the @google/genai SDK with multi-turn reasoning and automated PR diff reviews.',
-      status: 'done',
-      priority: 'high',
-      assignee: 'DevUser',
-      createdAt: new Date(Date.now() - 172800000).toISOString(),
-      updatedAt: new Date().toISOString(),
-    },
-  ],
-  [
-    'task-3',
-    {
-      id: 'task-3',
-      title: 'Add Unit Tests for Controller endpoints',
-      description: 'Write JUnit tests for AppController covering successful response and exception cases.',
-      status: 'todo',
-      priority: 'medium',
-      assignee: 'DevUser',
-      createdAt: new Date().toISOString(),
-      updatedAt: new Date().toISOString(),
-    },
-  ],
-])
+const tasks = new Map()
 
 // ── In-Memory Project Issues Store (with MongoDB Sync) ──────────
-const issues = new Map([
-  [
-    'issue-1',
-    {
-      id: 'issue-1',
-      number: 1,
-      title: 'Memory leak under high concurrent payload',
-      description: 'Profiling indicates connection pool leaks when database transactions time out.',
-      status: 'open', // 'open' | 'closed'
-      severity: 'high', // 'low' | 'medium' | 'high'
-      labels: ['bug', 'performance'],
-      createdAt: new Date(Date.now() - 36000000).toISOString(),
-      updatedAt: new Date().toISOString(),
-    },
-  ],
-  [
-    'issue-2',
-    {
-      id: 'issue-2',
-      number: 2,
-      title: 'Add rate limiting to /api/status endpoint',
-      description: 'Expose bucket4j or token bucket rate limiter to prevent denial of service.',
-      status: 'open',
-      severity: 'medium',
-      labels: ['enhancement', 'security'],
-      createdAt: new Date(Date.now() - 72000000).toISOString(),
-      updatedAt: new Date().toISOString(),
-    },
-  ],
-])
+const issues = new Map()
 
-// Hydrate tasks & issues from MongoDB or seed defaults
+const LEGACY_SEED_TASK_IDS = ['task-1', 'task-2', 'task-3']
+const LEGACY_SEED_ISSUE_IDS = ['issue-1', 'issue-2']
+
+// Hydrate tasks & issues from MongoDB (never seed mock defaults on login)
 async function hydrateTasksAndIssuesFromDB() {
   if (!isDBConnected()) return
   try {
+    await Task.deleteMany({ taskId: { $in: LEGACY_SEED_TASK_IDS } }).catch(() => {})
+    await Issue.deleteMany({ issueId: { $in: LEGACY_SEED_ISSUE_IDS } }).catch(() => {})
+
     const dbTasks = await Task.find({}).lean()
+    tasks.clear()
     if (dbTasks && dbTasks.length > 0) {
-      tasks.clear()
       for (const t of dbTasks) {
         tasks.set(t.taskId, {
           id: t.taskId,
@@ -97,24 +34,11 @@ async function hydrateTasksAndIssuesFromDB() {
         })
       }
       console.log(`📦 Hydrated ${dbTasks.length} tasks from MongoDB`)
-    } else {
-      for (const task of tasks.values()) {
-        await Task.create({
-          taskId: task.id,
-          title: task.title,
-          description: task.description,
-          status: task.status,
-          priority: task.priority,
-          assignee: task.assignee,
-          projectId: 'default',
-        })
-      }
-      console.log('📦 Seeded initial tasks to MongoDB')
     }
 
     const dbIssues = await Issue.find({}).lean()
+    issues.clear()
     if (dbIssues && dbIssues.length > 0) {
-      issues.clear()
       for (const i of dbIssues) {
         issues.set(i.issueId, {
           id: i.issueId,
@@ -129,20 +53,6 @@ async function hydrateTasksAndIssuesFromDB() {
         })
       }
       console.log(`📦 Hydrated ${dbIssues.length} issues from MongoDB`)
-    } else {
-      for (const issue of issues.values()) {
-        await Issue.create({
-          issueId: issue.id,
-          number: issue.number,
-          title: issue.title,
-          description: issue.description,
-          status: issue.status,
-          severity: issue.severity,
-          labels: issue.labels,
-          projectId: 'default',
-        })
-      }
-      console.log('📦 Seeded initial issues to MongoDB')
     }
   } catch (err) {
     console.warn('Could not sync tasks/issues with MongoDB:', err.message)

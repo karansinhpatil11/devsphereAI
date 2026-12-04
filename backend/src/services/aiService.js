@@ -671,6 +671,32 @@ export async function chatWithAI(message, history = [], requestedModel, user = '
       }
     }
 
+    // 1.6. Active Code Explain Intent in Chat (trace logic & execution flow of editor code)
+    const isExplainIntent =
+      Boolean(context?.activeCode && context.activeCode.trim()) &&
+      (/\b(?:explain|walk\s*through|describe|summarize)\b/i.test(lower) ||
+        /\b(?:logic|execution\s+flow|code\s+flow|how\s+does\s+(?:this|my)\s+code\s+work)\b/i.test(lower)) &&
+      !/\bcreate\s+(?:pr|pull\s+request|issue|ticket|doc|docs)\b/i.test(lower) &&
+      !/\bcommit\b/i.test(lower)
+
+    if (isExplainIntent) {
+      const explainRes = await codingAssistant({
+        action: 'explain',
+        code: context.activeCode,
+        language: context.activeLang || 'java',
+        filename: context.activeFile || '',
+        prompt: message,
+        model: requestedModel,
+        user,
+        temperature,
+      })
+      return {
+        thought: explainRes.thought,
+        content: explainRes.content,
+        targetFile: explainRes.targetFile || context.activeFile,
+      }
+    }
+
     // 2. Direct File Creation Intent (must be an explicit create request, never bug fixing)
     const hasExplicitCreateVerb =
       /\b(?:create|make|new|generate|build)\b/i.test(lower) ||
@@ -1033,17 +1059,58 @@ describe('${baseName} Test Suite', () => {
     }
   }
 
-  // explain
+  // explain: analyze actual editor code logic, symbols, control flow, and outputs
+  const rawLines = code.split('\n')
+  const imports = rawLines
+    .filter((l) => /^\s*(?:#include|import\b|from\b.*\bimport\b|using\s+namespace)/.test(l))
+    .map((l) => l.trim())
+  const conditionals = rawLines
+    .map((l, idx) => ({ line: idx + 1, text: l.trim() }))
+    .filter((x) => /^(?:if|elif|else\s+if|switch)\b/.test(x.text))
+  const loops = rawLines
+    .map((l, idx) => ({ line: idx + 1, text: l.trim() }))
+    .filter((x) => /^(?:for|while|do)\b/.test(x.text))
+  const outputs = rawLines
+    .map((l, idx) => ({ line: idx + 1, text: l.trim() }))
+    .filter((x) => /\b(?:print|println|printf|cout|console\.log)\b/.test(x.text))
+  const returns = rawLines
+    .map((l, idx) => ({ line: idx + 1, text: l.trim() }))
+    .filter((x) => /\breturn\b/.test(x.text))
+
+  const flowSteps = []
+  if (imports.length > 0) {
+    flowSteps.push(`1. **Setup & Dependencies**: Imports/includes ${imports.map((i) => `\`${i}\``).join(', ')}.`)
+  }
+  if (classes.length > 0 || methods.length > 0) {
+    flowSteps.push(`${flowSteps.length + 1}. **Entry / Definitions**: Declares ${[...classes.map((c) => `class \`${c}\``), ...methods.slice(0, 5).map((m) => `\`${m}()\``)].join(', ')}.`)
+  }
+  if (conditionals.length > 0) {
+    flowSteps.push(`${flowSteps.length + 1}. **Conditional Branching**: Evaluates ${conditionals.slice(0, 3).map((c) => `line ${c.line} (\`${c.text.replace(/\{$/, '').trim()}\`)`).join(', ')}.`)
+  }
+  if (loops.length > 0) {
+    flowSteps.push(`${flowSteps.length + 1}. **Iteration / Loops**: Repeats execution at ${loops.slice(0, 3).map((l) => `line ${l.line} (\`${l.text.replace(/\{$/, '').trim()}\`)`).join(', ')}.`)
+  }
+  if (outputs.length > 0) {
+    flowSteps.push(`${flowSteps.length + 1}. **Output**: Prints/emits results via ${outputs.slice(0, 4).map((o) => `line ${o.line} (\`${o.text}\`)`).join(', ')}.`)
+  }
+  if (returns.length > 0) {
+    flowSteps.push(`${flowSteps.length + 1}. **Termination**: Returns control/value at ${returns.slice(0, 2).map((r) => `line ${r.line} (\`${r.text}\`)`).join(', ')}.`)
+  }
+  if (flowSteps.length === 0) {
+    flowSteps.push(`1. **Sequential Execution**: Runs ${rawLines.filter((l) => l.trim()).length} active statements in \`${targetFile}\` top-to-bottom.`)
+  }
+
+  const timeComplexity = loops.length >= 2 ? 'O(n^2) or nested iteration' : loops.length === 1 ? 'O(n) linear pass' : 'O(1) constant time'
+
   return {
     action: 'explain',
     title: fallbackTitle,
-    thought: `Analyzed code structure, logic flow, and architectural pattern for ${targetFile}.`,
-    content: `### 📖 Architectural Explanation for \`${targetFile}\`\n\n` +
-      `• **Classes Identified**: ${classes.join(', ') || 'Top-level functions'}\n` +
-      `• **Methods & Operations**: ${methods.slice(0, 5).join(', ') || 'Main execution routine'}\n` +
-      `• **Architecture Pattern**: ${isJava ? (code.includes('abstract') ? 'Polymorphism with Abstract Template Pattern' : 'Object-Oriented Component') : 'Modular Program Flow'}\n` +
-      `• **Runtime Behavior**: Instantiates components and executes logic through the declared entrypoint.\n` +
-      `• **Optimization Tips**: Ensure resource disposal and defensive null checks across public method boundaries.`,
+    thought: `Traced code structure, control flow, and runtime logic for ${targetFile}.`,
+    content: `### 📖 Code Logic & Flow Explanation: \`${targetFile}\`\n\n` +
+      `• **Language**: ${isJava ? 'Java' : isCpp ? 'C++' : isC ? 'C' : isPy ? 'Python' : 'JavaScript'} (${rawLines.length} lines)\n` +
+      `• **Key Components**: ${[...classes, ...methods.slice(0, 5)].join(', ') || 'Top-level script statements'}\n\n` +
+      `**Execution Flow & Logic:**\n${flowSteps.join('\n')}\n\n` +
+      `• **Estimated Time Complexity**: ${timeComplexity}`,
     actions: ['Fix Bugs', 'Generate Tests'],
   }
 }
@@ -1119,7 +1186,18 @@ Do NOT add a trailing header after the explanation before the code block.`
       } else if (action === 'refactor') {
         instruction = `You are a Principal Software Architect. Refactor this ${activeLang} code for clean architecture, SOLID principles, and error handling. Provide the COMPLETE refactored code inside markdown code fences: \`\`\`${activeLang}\n// refactored code\n\`\`\``
       } else {
-        instruction = `Explain this ${activeLang} code in detail, covering architecture, flow, edge cases, and time/space complexity.`
+        const userNote = prompt && !/^explain the (?:code logic|active )/i.test(prompt)
+          ? `\nDeveloper Question: ${prompt}\n`
+          : ''
+        instruction = `You are an expert AI coding assistant (like ChatGPT / Claude) inside an IDE.
+Explain ONLY the ${activeLang.toUpperCase()} code in "${targetFile}" provided below from the user's code editor. Do NOT reference unrelated repository files.
+${userNote}
+Provide a clear, structured explanation covering:
+1. **Purpose**: What this code accomplishes overall.
+2. **Code Logic & Step-by-Step Execution Flow**: Trace execution from start to finish (variables, functions, conditionals, loops, and data transformations with line numbers).
+3. **Key Functions / Libraries**: Briefly explain any important methods or imports used.
+4. **Expected Output & Complexity**: Summarize what it outputs, edge cases, and time/space complexity.
+Use Markdown headings/bullets and inline backticks (\`code\`), never raw HTML tags like <code>, and do NOT repeat the full file in a code block.`
       }
 
       const genResult = await generateContentWithFallback({
@@ -1138,7 +1216,9 @@ Do NOT add a trailing header after the explanation before the code block.`
         timeoutMs: 12000,
       })
 
-      const parsed = parseGeminiOutput(genResult.text)
+      const parsed = action === 'explain'
+        ? { content: String(genResult.text || '').replace(/<\/?code>/gi, '`').trim(), code: null, codeLanguage: activeLang }
+        : parseGeminiOutput(genResult.text)
       let finalCode = parsed.code || (action !== 'explain' ? activeCode : null)
       let extraThought = ''
 
