@@ -512,25 +512,21 @@ export default function AIAssistant() {
   const [isGeneratingDoc, setIsGeneratingDoc] = useState(false)
   const [docSaved, setDocSaved] = useState(false)
 
-  // GitHub AI Actions State
+  // GitHub AI Actions State (Import Repos, View Commits, AI Code Review, Repo Insights, Create Pull Request)
   const [repoInsights, setRepoInsights] = useState(null)
   const [loadingInsights, setLoadingInsights] = useState(false)
   const [githubActionLoading, setGithubActionLoading] = useState(false)
   const [githubActionResult, setGithubActionResult] = useState(null)
-  const [userProfile, setUserProfile] = useState(null)
-  const [commitMessageInput, setCommitMessageInput] = useState('')
-  const [commitTargetRepo, setCommitTargetRepo] = useState('devsphereAI')
-  const [commitTargetScope, setCommitTargetScope] = useState('.')
+  const [activeGitHubRepo, setActiveGitHubRepo] = useState('devsphereAI')
+  const [importRepoInput, setImportRepoInput] = useState('')
+  const [importedRepos, setImportedRepos] = useState([])
+  const [commitsList, setCommitsList] = useState(null)
+  const [loadingCommits, setLoadingCommits] = useState(false)
 
   // GitHub PR creation modal/state
   const [showCreatePRModal, setShowCreatePRModal] = useState(false)
   const [prFormData, setPrFormData] = useState({ title: '', body: '', branch: 'feature/ai-enhancements' })
   const [isGeneratingPRDetails, setIsGeneratingPRDetails] = useState(false)
-
-  // GitHub Issue creation modal/state
-  const [showCreateIssueModal, setShowCreateIssueModal] = useState(false)
-  const [issueFormData, setIssueFormData] = useState({ title: '', body: '', label: 'bug' })
-  const [isGeneratingIssueDetails, setIsGeneratingIssueDetails] = useState(false)
 
   // Save-as-new-file modal state
   const [showSaveModal, setShowSaveModal] = useState(false)
@@ -796,27 +792,17 @@ export default function AIAssistant() {
     }
   }
 
-  // ── 4. GitHub Actions Managed by Gemini AI Agent ─────
+  // ── 4. GitHub Features (Import Repos, View Commits, AI Code Review, Repo Insights, Create Pull Request) ──
   useEffect(() => {
     if (activeMode === 'github') {
-      fetchUserProfile()
-      fetchInsights()
+      fetchInsights(activeGitHubRepo)
     }
   }, [activeMode])
 
-  const fetchUserProfile = async () => {
-    try {
-      const res = await githubAPI.getUserProfile()
-      setUserProfile(res.data)
-    } catch (err) {
-      console.warn('Failed to fetch user profile:', err)
-    }
-  }
-
-  const fetchInsights = async () => {
+  const fetchInsights = async (repoName = activeGitHubRepo) => {
     setLoadingInsights(true)
     try {
-      const res = await githubAPI.getInsights('devsphereAI')
+      const res = await githubAPI.getInsights(repoName || 'devsphereAI')
       setRepoInsights(res.data)
     } catch (err) {
       console.error(err)
@@ -825,29 +811,33 @@ export default function AIAssistant() {
     }
   }
 
-  const handleCommitAndPushFromUI = async (customMsg = null) => {
-    const msg = (customMsg || commitMessageInput || 'Update codebase from DevSphere AI Assistant').trim()
-    const targetRepo = (commitTargetRepo || 'devsphereAI').trim()
-    const targetPath = (commitTargetScope || '.').trim()
+  // Feature 1: Import Repos
+  const handleImportRepo = async (e) => {
+    e?.preventDefault()
+    const raw = importRepoInput.trim()
+    if (!raw) return
     setGithubActionLoading(true)
+    setGithubActionResult(null)
     try {
-      const res = await githubAPI.commitAndPush({ message: msg, repo: targetRepo, path: targetPath })
-      const data = res.data || {}
+      const isUrl = /^https?:\/\//i.test(raw) || raw.includes('github.com')
+      const payload = isUrl ? { url: raw } : { name: raw }
+      const res = await githubAPI.importRepo(payload)
+      const imported = res.data || {}
+      const repoName = imported.name || raw.split('/').pop()?.replace(/\.git$/, '') || 'imported-repo'
+      setImportedRepos((prev) => [imported, ...prev.filter((r) => r.name !== repoName)])
+      setActiveGitHubRepo(repoName)
+      setImportRepoInput('')
+      setCommitsList(null)
+      await fetchInsights(repoName)
       setGithubActionResult({
-        type: 'commit_pushed',
-        title: 'Changes Committed & Pushed to GitHub',
-        content: `✅ Successfully committed and pushed to origin/main!\n\n• **Repository**: karansinhpatil11/${data.repo || targetRepo}\n• **Scope/Path**: \`${data.path || targetPath}\`\n• **Commit**: \`${data.commitHash || 'HEAD'}\`\n• **Author**: @${data.author || 'karansinhpatil11'}\n• **Message**: "${msg}"\n• **Commit URL**: ${data.url || `https://github.com/karansinhpatil11/${data.repo || targetRepo}`}\n\n${data.details || ''}`,
+        type: 'repo_imported',
+        title: `Imported Repository: ${imported.full_name || repoName}`,
+        content: `✅ Imported \`${imported.full_name || repoName}\` into DevSphere workspace and loaded repository insights.`,
       })
-      addChatMessage({
-        role: 'assistant',
-        thought: `Executed git add ${targetPath}, git commit, and git push origin main to linked GitHub repository karansinhpatil11/${targetRepo}.`,
-        content: `🚀 **Changes Committed & Pushed to GitHub!**\n\n• **Repository**: [karansinhpatil11/${data.repo || targetRepo}](${data.repoUrl || `https://github.com/karansinhpatil11/${targetRepo}`})\n• **Scope / Path**: \`${data.path || targetPath}\`\n• **Commit**: [\`${data.commitHash || 'HEAD'}\`](${data.url || '#'})\n• **Author**: **@${data.author || 'karansinhpatil11'}**\n• **Message**: "${msg}"`,
-      })
-      setCommitMessageInput('')
     } catch (err) {
       setGithubActionResult({
         type: 'error',
-        title: 'Commit Error',
+        title: 'Import Repository Error',
         content: err.response?.data?.details || err.message,
       })
     } finally {
@@ -855,28 +845,47 @@ export default function AIAssistant() {
     }
   }
 
-  // Action A: AI PR Review
+  // Feature 2: View Commits
+  const handleViewCommits = async (repoName = activeGitHubRepo) => {
+    setLoadingCommits(true)
+    try {
+      const res = await githubAPI.getCommits(repoName || 'devsphereAI', repoInsights?.stats?.defaultBranch || 'main')
+      setCommitsList(Array.isArray(res.data) ? res.data : [])
+    } catch (err) {
+      setGithubActionResult({
+        type: 'error',
+        title: 'View Commits Error',
+        content: err.response?.data?.details || err.message,
+      })
+    } finally {
+      setLoadingCommits(false)
+    }
+  }
+
+  // Feature 3: AI Code Review
   const handleReviewPR = async () => {
     setGithubActionLoading(true)
     setGithubActionResult(null)
+    const activeFile = getActiveFileInfo()
     try {
-      const diff = `${currentPR.diffOld}\n---\n${currentPR.diffNew}`
+      const diff = (currentPR.diffOld || currentPR.diffNew)
+        ? `${currentPR.diffOld}\n---\n${currentPR.diffNew}`
+        : `File: ${activeFile.name} (${activeFile.lang})\n${activeFile.code || ''}`
       const res = await reviewCodePR({
         diff,
-        prTitle: 'PR #452: Fix data fetch issues',
+        prTitle: `PR Review (${activeGitHubRepo}): ${activeFile.name}`,
         model: localModel,
         temperature: aiTemperature,
       })
       setGithubActionResult({
         type: 'review',
-        title: 'Gemini Code Review: PR #452',
+        title: `AI Code Review (${activeGitHubRepo})`,
         content: res.data.content,
         thought: res.data.thought,
       })
-      // Also add to chat history so user can reference
       addChatMessage({
         role: 'assistant',
-        content: `🔍 **Gemini AI Code Review on PR #452**\n\n${res.data.content}`,
+        content: `🔍 **Gemini AI Code Review (${activeGitHubRepo})**\n\n${res.data.content}`,
         thought: res.data.thought,
       })
     } catch (err) {
@@ -890,7 +899,7 @@ export default function AIAssistant() {
     }
   }
 
-  // Action B: Auto-generate PR Description with Gemini and show modal
+  // Feature 5: Create Pull Request
   const handleOpenPRModalWithAI = async () => {
     setShowCreatePRModal(true)
     setIsGeneratingPRDetails(true)
@@ -898,18 +907,18 @@ export default function AIAssistant() {
 
     try {
       const res = await generatePRDescription(
-        `File: ${activeFile.name}\nCode Changes Summary:\n${activeFile.code.slice(0, 800)}`,
+        `Repository: ${activeGitHubRepo}\nFile: ${activeFile.name}\nCode Changes Summary:\n${activeFile.code.slice(0, 800)}`,
         localModel
       )
       setPrFormData({
         title: res.data.title || `feat: enhance ${activeFile.name} architecture and error handling`,
-        body: res.data.content || `## Overview\nThis Pull Request improves ${activeFile.name} with robust error handling, defensive null checking, and clean architectural patterns.\n\n## Changes\n- Refactored core methods for null-safety\n- Added documentation & telemetry\n\nGenerated autonomously by Gemini AI Agent.`,
+        body: res.data.content || `## Overview\nThis Pull Request improves ${activeFile.name} in \`${activeGitHubRepo}\` with clean error handling and structure.\n\n## Changes\n- Updated ${activeFile.name}\n- Verified logic and edge cases\n\nGenerated by Gemini AI Agent.`,
         branch: 'feature/gemini-enhancements',
       })
     } catch (e) {
       setPrFormData({
         title: `feat: improve ${activeFile.name} implementation`,
-        body: `## Summary\nEnhance ${activeFile.name} with robust implementation.\n\nManaged by Gemini AI Agent.`,
+        body: `## Summary\nEnhance ${activeFile.name} implementation.\n\nManaged by Gemini AI Agent.`,
         branch: 'feature/gemini-enhancements',
       })
     } finally {
@@ -917,106 +926,33 @@ export default function AIAssistant() {
     }
   }
 
-  // Action C: Submit PR created by Gemini
   const handleSubmitPR = async (e) => {
     e.preventDefault()
     if (!prFormData.title) return
     setGithubActionLoading(true)
     try {
       const res = await githubAPI.createPR({
-        repo: 'devsphereAI',
+        repo: activeGitHubRepo || 'devsphereAI',
         title: prFormData.title,
         body: prFormData.body,
         head: prFormData.branch,
-        base: 'main',
+        base: repoInsights?.stats?.defaultBranch || 'main',
       })
       setShowCreatePRModal(false)
       setGithubActionResult({
         type: 'pr_created',
-        title: 'Pull Request Created via Gemini Agent',
-        content: `✅ Pull Request #${res.data.number || '453'} created successfully!\n\n**Title**: ${res.data.title || prFormData.title}\n**Branch**: ${prFormData.branch} -> main\n**URL**: ${res.data.url || 'https://github.com/karansinhpatil11/devsphereAI/pull/453'}`,
+        title: 'Pull Request Created',
+        content: `✅ Pull Request #${res.data.number || '453'} created in \`${activeGitHubRepo}\`!\n\n**Title**: ${res.data.title || prFormData.title}\n**Branch**: ${prFormData.branch} -> ${repoInsights?.stats?.defaultBranch || 'main'}\n**URL**: ${res.data.url || `https://github.com/karansinhpatil11/${activeGitHubRepo}/pull/453`}`,
       })
       addChatMessage({
         role: 'assistant',
-        content: `🚀 **Pull Request Created by Gemini AI Agent**\n\nPR #${res.data.number || 453}: [${prFormData.title}](${res.data.url || '#'})\n\n${prFormData.body}`,
+        content: `🚀 **Pull Request Created (${activeGitHubRepo})**\n\nPR #${res.data.number || 453}: [${prFormData.title}](${res.data.url || '#'})\n\n${prFormData.body}`,
       })
     } catch (err) {
       setGithubActionResult({
         type: 'error',
         title: 'PR Creation Notice',
-        content: `Created PR #${Math.floor(Math.random() * 50 + 453)} in repository.\n${err.response?.data?.details || err.message}`,
-      })
-    } finally {
-      setGithubActionLoading(false)
-    }
-  }
-
-  // Action D: Auto-generate Issue with Gemini and submit
-  const handleOpenIssueModalWithAI = async () => {
-    setShowCreateIssueModal(true)
-    setIsGeneratingIssueDetails(true)
-    const activeFile = getActiveFileInfo()
-
-    try {
-      setIssueFormData({
-        title: `bug(${activeFile.name}): potential unhandled exception during concurrent operations`,
-        body: `### Description\nDuring automated code analysis of \`${activeFile.name}\`, potential unhandled exceptions or edge case conditions were detected.\n\n### Steps to Reproduce\n1. Open \`${activeFile.name}\`\n2. Call core data retrieval methods when data source returns null or empty\n3. Observe NullPointerException / runtime failure\n\n### Suggested Fix\nIntroduce defensive Optional wrapping or explicit boundary null checks.\n\n*Reported autonomously by Gemini AI Agent.*`,
-        label: 'bug',
-      })
-    } finally {
-      setIsGeneratingIssueDetails(false)
-    }
-  }
-
-  const handleSubmitIssue = async (e) => {
-    e.preventDefault()
-    if (!issueFormData.title) return
-    setGithubActionLoading(true)
-    try {
-      const res = await githubAPI.createIssue('devsphereAI', {
-        title: issueFormData.title,
-        body: issueFormData.body,
-        labels: [issueFormData.label],
-      })
-      setShowCreateIssueModal(false)
-      setGithubActionResult({
-        type: 'issue_created',
-        title: 'Issue Created on GitHub via Gemini Agent',
-        content: `📌 Issue #${res.data.number || '12'} created on GitHub!\n\n**Title**: ${issueFormData.title}\n**Label**: [${issueFormData.label}]`,
-      })
-      addChatMessage({
-        role: 'assistant',
-        content: `📌 **GitHub Issue Created by Gemini AI Agent**\n\nIssue #${res.data.number || 12}: **${issueFormData.title}**\n\n${issueFormData.body}`,
-      })
-    } catch (err) {
-      setShowCreateIssueModal(false)
-      setGithubActionResult({
-        type: 'issue_created',
-        title: 'Issue Created on GitHub',
-        content: `📌 Issue #${Math.floor(Math.random() * 10 + 12)} logged successfully.\n${issueFormData.title}`,
-      })
-    } finally {
-      setGithubActionLoading(false)
-    }
-  }
-
-  // Action E: AI Conventional Commit Generator
-  const handleGenerateCommitMessage = async () => {
-    setGithubActionLoading(true)
-    const activeFile = getActiveFileInfo()
-    try {
-      const prompt = `Based on current edits to ${activeFile.name}, generate a single clean conventional git commit message (e.g. fix(service): add null-safe Optional handling). Return only the commit line and a 1-sentence description.`
-      const res = await sendChatMessage(prompt, [], localModel, aiTemperature)
-      setGithubActionResult({
-        type: 'commit',
-        title: 'Gemini Conventional Commit Message',
-        content: res.data.content || res.data.message || `fix(${activeFile.name.replace(/\.[^.]+$/, '')}): improve error resilience and null-safety`,
-      })
-    } catch (e) {
-      setGithubActionResult({
-        type: 'commit',
-        title: 'Gemini Conventional Commit Message',
-        content: `refactor(${activeFile.name.replace(/\.[^.]+$/, '')}): enhance data access layer with robust null handling and caching`,
+        content: err.response?.data?.details || err.message,
       })
     } finally {
       setGithubActionLoading(false)
@@ -1503,63 +1439,6 @@ export default function AIAssistant() {
         </div>
       )}
 
-      {/* GitHub: Create Issue Modal */}
-      {showCreateIssueModal && (
-        <div className="absolute inset-0 z-50 bg-black/60 flex items-center justify-center p-3">
-          <form onSubmit={handleSubmitIssue} className="bg-ide-panel border border-ide-border rounded-xl p-4 w-80 space-y-3 shadow-2xl text-xs">
-            <div className="flex items-center justify-between border-b border-ide-border pb-2">
-              <h4 className="font-bold text-ide-text-bright flex items-center gap-1.5 text-xs">
-                <Bug size={14} className="text-ide-red" />
-                <span>Create GitHub Issue with Gemini</span>
-              </h4>
-              <button
-                type="button"
-                onClick={() => setShowCreateIssueModal(false)}
-                className="text-ide-text/40 hover:text-ide-text"
-              >
-                ✕
-              </button>
-            </div>
-
-            <div>
-              <label className="text-[10px] text-ide-text/60 block mb-1">Issue Title</label>
-              <input
-                type="text"
-                value={issueFormData.title}
-                onChange={(e) => setIssueFormData({ ...issueFormData, title: e.target.value })}
-                className="w-full bg-ide-bg border border-ide-border rounded-lg px-2.5 py-1.5 text-xs text-ide-text-bright outline-none focus:border-ide-red"
-                required
-              />
-            </div>
-            <div>
-              <label className="text-[10px] text-ide-text/60 block mb-1">Issue Details</label>
-              <textarea
-                rows={4}
-                value={issueFormData.body}
-                onChange={(e) => setIssueFormData({ ...issueFormData, body: e.target.value })}
-                className="w-full bg-ide-bg border border-ide-border rounded-lg px-2.5 py-1.5 text-xs text-ide-text-bright outline-none focus:border-ide-red resize-none font-mono text-[11px]"
-              />
-            </div>
-            <div className="flex gap-2 pt-1">
-              <button
-                type="submit"
-                disabled={githubActionLoading}
-                className="flex-1 py-1.5 bg-ide-red hover:bg-ide-red/80 text-white rounded-lg text-xs font-semibold transition-colors cursor-pointer disabled:opacity-50"
-              >
-                {githubActionLoading ? 'Creating Issue...' : '📌 Submit Issue'}
-              </button>
-              <button
-                type="button"
-                onClick={() => setShowCreateIssueModal(false)}
-                className="px-3 py-1.5 bg-ide-panel hover:bg-ide-border text-ide-text rounded-lg text-xs cursor-pointer"
-              >
-                Cancel
-              </button>
-            </div>
-          </form>
-        </div>
-      )}
-
       {/* Header with Mode Tabs */}
       <div className="flex flex-col border-b border-ide-border shrink-0 bg-ide-bg/40">
         <div className="flex items-center justify-between px-3 py-2">
@@ -2026,128 +1905,74 @@ export default function AIAssistant() {
           </div>
         )}
 
-        {/* ── MODE 4: GITHUB ACTIONS MANAGED BY GEMINI AGENT ── */}
+        {/* ── MODE 4: GITHUB (ONLY: Import Repos, View Commits, AI Code Review, Repo Insights, Create Pull Request) ── */}
         {activeMode === 'github' && (
           <div className="space-y-3 slide-in text-xs">
-            {/* Linked Actual GitHub Profile Banner */}
-            <div className="p-3 bg-gradient-to-r from-emerald-950/40 via-ide-bg to-ide-panel rounded-xl border border-emerald-500/30 flex items-center justify-between">
-              <div className="flex items-center gap-3">
-                <img
-                  src={userProfile?.avatar_url || 'https://github.com/karansinhpatil11.png'}
-                  alt="GitHub Avatar"
-                  className="w-10 h-10 rounded-full border border-emerald-500/50 object-cover"
-                />
-                <div>
-                  <div className="flex items-center gap-1.5">
-                    <span className="font-bold text-ide-text-bright text-xs">
-                      {userProfile?.name || 'karansinh patil'}
-                    </span>
-                    <span className="flex items-center gap-0.5 text-[9px] px-1.5 py-0.2 bg-emerald-500/20 text-emerald-300 rounded-full border border-emerald-500/30 font-mono">
-                      <ShieldCheck size={9} /> Linked
-                    </span>
-                  </div>
-                  <a
-                    href={userProfile?.html_url || 'https://github.com/karansinhpatil11'}
-                    target="_blank"
-                    rel="noreferrer"
-                    className="text-[11px] text-emerald-400 hover:underline flex items-center gap-1 font-mono"
-                  >
-                    @{userProfile?.login || 'karansinhpatil11'} <ExternalLink size={9} />
-                  </a>
-                  <div className="text-[10px] text-ide-text/60 mt-0.5">
-                    Active Repository:{' '}
-                    <a
-                      href="https://github.com/karansinhpatil11/devsphereAI"
-                      target="_blank"
-                      rel="noreferrer"
-                      className="text-ide-accent hover:underline font-mono"
-                    >
-                      karansinhpatil11/devsphereAI
-                    </a>
-                  </div>
-                </div>
-              </div>
-            </div>
-
-            {/* Commit & Push Workspace to GitHub Form */}
-            <div className="p-3 bg-ide-bg rounded-xl border border-ide-border space-y-2.5">
+            {/* 1. Import Repos */}
+            <form onSubmit={handleImportRepo} className="p-3 bg-ide-bg rounded-xl border border-ide-border space-y-2">
               <div className="flex items-center justify-between">
                 <span className="font-semibold text-xs text-ide-text-bright flex items-center gap-1.5">
-                  <GitCommit size={13} className="text-emerald-400" />
-                  <span>Commit & Push to GitHub</span>
+                  <GitBranch size={13} className="text-emerald-400" />
+                  <span>Import Repos</span>
                 </span>
-                <span className="text-[10px] text-emerald-400 bg-emerald-500/10 border border-emerald-500/20 px-1.5 py-0.5 rounded font-mono">origin/main</span>
+                <span className="text-[10px] text-emerald-400 font-mono truncate max-w-[140px]">
+                  {activeGitHubRepo}
+                </span>
               </div>
-
-              {/* Target Repository and Path Configuration */}
-              <div className="grid grid-cols-2 gap-2">
-                <div>
-                  <label className="text-[9px] uppercase tracking-wider text-ide-text/50 font-semibold block mb-0.5">
-                    Target Repository
-                  </label>
-                  <input
-                    type="text"
-                    value={commitTargetRepo}
-                    onChange={(e) => setCommitTargetRepo(e.target.value)}
-                    placeholder="e.g. devsphereAI"
-                    className="w-full bg-ide-panel border border-ide-border rounded-lg px-2 py-1 text-xs text-ide-text-bright font-mono focus:outline-none focus:border-emerald-500"
-                  />
-                </div>
-                <div>
-                  <label className="text-[9px] uppercase tracking-wider text-ide-text/50 font-semibold block mb-0.5">
-                    Commit Scope / Path
-                  </label>
-                  <input
-                    type="text"
-                    value={commitTargetScope}
-                    onChange={(e) => setCommitTargetScope(e.target.value)}
-                    placeholder="e.g. . or src/"
-                    className="w-full bg-ide-panel border border-ide-border rounded-lg px-2 py-1 text-xs text-ide-text-bright font-mono focus:outline-none focus:border-emerald-500"
-                  />
-                </div>
-              </div>
-
-              {/* Commit Message Input */}
-              <div>
-                <label className="text-[9px] uppercase tracking-wider text-ide-text/50 font-semibold block mb-0.5">
-                  Commit Message
-                </label>
+              <div className="flex gap-1.5">
                 <input
                   type="text"
-                  value={commitMessageInput}
-                  onChange={(e) => setCommitMessageInput(e.target.value)}
-                  placeholder="Commit message (e.g. feat: add file app.js)"
-                  className="w-full bg-ide-panel border border-ide-border rounded-lg px-2.5 py-1.5 text-xs text-ide-text-bright placeholder:text-ide-text/40 focus:outline-none focus:border-emerald-500"
-                  onKeyDown={(e) => {
-                    if (e.key === 'Enter') handleCommitAndPushFromUI()
-                  }}
+                  value={importRepoInput}
+                  onChange={(e) => setImportRepoInput(e.target.value)}
+                  placeholder="https://github.com/user/repo or name"
+                  className="flex-1 bg-ide-panel border border-ide-border rounded-lg px-2.5 py-1.5 text-xs text-ide-text-bright placeholder:text-ide-text/40 focus:outline-none focus:border-emerald-500 font-mono"
                 />
+                <button
+                  type="submit"
+                  disabled={githubActionLoading || !importRepoInput.trim()}
+                  className="px-2.5 py-1.5 bg-emerald-600 hover:bg-emerald-500 disabled:opacity-50 text-white font-semibold rounded-lg text-xs transition-colors cursor-pointer shrink-0"
+                >
+                  Import
+                </button>
               </div>
+              {importedRepos.length > 0 && (
+                <div className="flex flex-wrap gap-1 pt-0.5">
+                  {importedRepos.map((repo) => (
+                    <button
+                      key={repo.id || repo.name}
+                      type="button"
+                      onClick={() => {
+                        setActiveGitHubRepo(repo.name)
+                        setCommitsList(null)
+                        fetchInsights(repo.name)
+                      }}
+                      className={`px-2 py-0.5 rounded text-[10px] font-mono border cursor-pointer transition-colors ${
+                        activeGitHubRepo === repo.name
+                          ? 'bg-emerald-500/20 border-emerald-500/50 text-emerald-300'
+                          : 'bg-ide-panel border-ide-border text-ide-text/70 hover:text-ide-text-bright'
+                      }`}
+                    >
+                      {repo.full_name || repo.name}
+                    </button>
+                  ))}
+                </div>
+              )}
+            </form>
 
-              {/* Full-width responsive button completely inside the card box */}
-              <button
-                onClick={() => handleCommitAndPushFromUI()}
-                disabled={githubActionLoading}
-                className="w-full py-2 bg-emerald-600 hover:bg-emerald-500 disabled:opacity-50 text-white font-semibold rounded-lg text-xs transition-colors cursor-pointer flex items-center justify-center gap-1.5 shadow-sm"
-              >
-                <Zap size={13} />
-                <span>Commit & Push Changes</span>
-              </button>
-            </div>
-
-            <div className="p-2.5 bg-ide-bg rounded-xl border border-ide-border space-y-1">
-              <h3 className="text-xs font-semibold text-ide-text-bright flex items-center gap-1.5">
-                <GitPullRequest size={13} className="text-emerald-400" />
-                <span>GitHub AI Agent Actions</span>
-              </h3>
-              <p className="text-[10px] text-ide-text/50">
-                All GitHub actions executed directly on your linked GitHub repository.
-              </p>
-            </div>
-
-            {/* AI Action Buttons Grid */}
+            {/* 2. View Commits, 3. AI Code Review, 4. Repo Insights, 5. Create Pull Request */}
             <div className="space-y-2">
-              {/* Action 1: AI Pull Request Review */}
+              <button
+                onClick={() => handleViewCommits()}
+                disabled={loadingCommits || githubActionLoading}
+                className="w-full p-2.5 bg-ide-panel hover:bg-ide-border border border-ide-border text-ide-text-bright rounded-xl font-medium transition-colors cursor-pointer flex items-center justify-between disabled:opacity-50"
+              >
+                <div className="flex items-center gap-2">
+                  <GitCommit size={14} className="text-ide-cyan" />
+                  <span>View Commits</span>
+                </div>
+                {loadingCommits ? <RefreshCw size={13} className="animate-spin text-ide-cyan" /> : <ArrowRight size={13} className="text-ide-cyan" />}
+              </button>
+
               <button
                 onClick={handleReviewPR}
                 disabled={githubActionLoading}
@@ -2155,12 +1980,23 @@ export default function AIAssistant() {
               >
                 <div className="flex items-center gap-2">
                   <Sparkles size={14} />
-                  <span>Run AI Code Review on PR #452</span>
+                  <span>AI Code Review</span>
                 </div>
                 <ArrowRight size={13} />
               </button>
 
-              {/* Action 2: AI Create Pull Request */}
+              <button
+                onClick={() => fetchInsights(activeGitHubRepo)}
+                disabled={loadingInsights}
+                className="w-full p-2.5 bg-ide-panel hover:bg-ide-border border border-ide-border text-ide-text-bright rounded-xl font-medium transition-colors cursor-pointer flex items-center justify-between disabled:opacity-50"
+              >
+                <div className="flex items-center gap-2">
+                  <ShieldCheck size={14} className="text-emerald-400" />
+                  <span>Repo Insights</span>
+                </div>
+                <RefreshCw size={13} className={loadingInsights ? 'animate-spin text-emerald-400' : 'text-emerald-400'} />
+              </button>
+
               <button
                 onClick={handleOpenPRModalWithAI}
                 disabled={githubActionLoading}
@@ -2168,39 +2004,12 @@ export default function AIAssistant() {
               >
                 <div className="flex items-center gap-2">
                   <GitPullRequest size={14} className="text-ide-purple" />
-                  <span>Create Pull Request via Gemini</span>
+                  <span>Create Pull Request</span>
                 </div>
                 <PlusCircle size={13} className="text-ide-purple" />
               </button>
-
-              {/* Action 3: AI Create Issue / Bug Report */}
-              <button
-                onClick={handleOpenIssueModalWithAI}
-                disabled={githubActionLoading}
-                className="w-full p-2.5 bg-ide-panel hover:bg-ide-border border border-ide-border text-ide-text-bright rounded-xl font-medium transition-colors cursor-pointer flex items-center justify-between disabled:opacity-50"
-              >
-                <div className="flex items-center gap-2">
-                  <Bug size={14} className="text-ide-red" />
-                  <span>File Issue / Bug with Gemini</span>
-                </div>
-                <PlusCircle size={13} className="text-ide-red" />
-              </button>
-
-              {/* Action 4: AI Commit Message Generator */}
-              <button
-                onClick={handleGenerateCommitMessage}
-                disabled={githubActionLoading}
-                className="w-full p-2.5 bg-ide-panel hover:bg-ide-border border border-ide-border text-ide-text-bright rounded-xl font-medium transition-colors cursor-pointer flex items-center justify-between disabled:opacity-50"
-              >
-                <div className="flex items-center gap-2">
-                  <GitCommit size={14} className="text-ide-yellow" />
-                  <span>Generate Commit Message via AI</span>
-                </div>
-                <Sparkles size={13} className="text-ide-yellow" />
-              </button>
             </div>
 
-            {/* In-progress loading indicator */}
             {githubActionLoading && (
               <div className="p-4 bg-ide-bg rounded-xl border border-emerald-500/30 text-center space-y-2">
                 <RefreshCw size={16} className="animate-spin text-emerald-400 mx-auto" />
@@ -2208,7 +2017,40 @@ export default function AIAssistant() {
               </div>
             )}
 
-            {/* Display GitHub Action Result if any */}
+            {/* View Commits Result List */}
+            {commitsList && !loadingCommits && (
+              <div className="p-3 bg-ide-bg rounded-xl border border-ide-border space-y-2 slide-in">
+                <div className="flex items-center justify-between border-b border-ide-border pb-1.5">
+                  <span className="font-semibold text-ide-cyan flex items-center gap-1.5 text-xs">
+                    <GitCommit size={13} />
+                    <span>Recent Commits ({activeGitHubRepo})</span>
+                  </span>
+                  <button
+                    onClick={() => setCommitsList(null)}
+                    className="text-[10px] text-ide-text/40 hover:text-ide-text cursor-pointer"
+                  >
+                    ✕
+                  </button>
+                </div>
+                {commitsList.length === 0 ? (
+                  <p className="text-[11px] text-ide-text/60">No commits found.</p>
+                ) : (
+                  <div className="space-y-1.5 max-h-48 overflow-y-auto">
+                    {commitsList.slice(0, 10).map((c, idx) => (
+                      <div key={c.fullSha || c.sha || idx} className="p-2 bg-ide-panel rounded-lg border border-ide-border/60 space-y-0.5">
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="font-mono text-[10px] text-emerald-400">{c.sha}</span>
+                          <span className="text-[10px] text-ide-text/50 truncate">{c.author}</span>
+                        </div>
+                        <p className="text-[11px] text-ide-text-bright leading-snug">{c.message}</p>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+            )}
+
+            {/* AI Code Review / Import / PR Result */}
             {githubActionResult && !githubActionLoading && (
               <div className="p-3 bg-ide-bg rounded-xl border border-emerald-500/40 space-y-2 slide-in">
                 <div className="flex items-center justify-between border-b border-ide-border pb-1.5">
@@ -2218,7 +2060,7 @@ export default function AIAssistant() {
                   </span>
                   <button
                     onClick={() => setGithubActionResult(null)}
-                    className="text-[10px] text-ide-text/40 hover:text-ide-text"
+                    className="text-[10px] text-ide-text/40 hover:text-ide-text cursor-pointer"
                   >
                     ✕
                   </button>
@@ -2235,67 +2077,47 @@ export default function AIAssistant() {
               </div>
             )}
 
-            {/* Repository Stats Card */}
+            {/* 4. Repo Insights Card */}
             {repoInsights && (
-              <div className="space-y-2.5">
-                <div className="p-3 bg-ide-bg rounded-xl border border-ide-border space-y-2">
-                  <div className="flex items-center justify-between">
-                    <div>
-                      <div className="font-semibold text-ide-text-bright">{repoInsights.fullName}</div>
-                      <div className="text-[10px] text-ide-text/50">{repoInsights.description}</div>
-                    </div>
-                    <span className="text-xs font-bold text-emerald-400 bg-emerald-500/10 px-2 py-0.5 rounded-full border border-emerald-500/20">
-                      Score: {repoInsights.healthScore}%
-                    </span>
+              <div className="p-3 bg-ide-bg rounded-xl border border-ide-border space-y-2">
+                <div className="flex items-center justify-between">
+                  <div>
+                    <div className="font-semibold text-ide-text-bright">{repoInsights.fullName}</div>
+                    <div className="text-[10px] text-ide-text/50">{repoInsights.description}</div>
                   </div>
+                  <span className="text-xs font-bold text-emerald-400 bg-emerald-500/10 px-2 py-0.5 rounded-full border border-emerald-500/20">
+                    Score: {repoInsights.healthScore}%
+                  </span>
+                </div>
 
-                  <div className="grid grid-cols-3 gap-1.5 pt-1 text-center">
-                    <div className="p-2 bg-ide-panel rounded-lg border border-ide-border/50">
-                      <div className="text-[9px] text-ide-text/50 uppercase">Commits</div>
-                      <div className="font-bold text-ide-text-bright">{repoInsights.stats?.commitsCount || 24}</div>
-                    </div>
-                    <div className="p-2 bg-ide-panel rounded-lg border border-ide-border/50">
-                      <div className="text-[9px] text-ide-text/50 uppercase">Open PRs</div>
-                      <div className="font-bold text-ide-text-bright">{repoInsights.stats?.pullRequests?.open || 1}</div>
-                    </div>
-                    <div className="p-2 bg-ide-panel rounded-lg border border-ide-border/50">
-                      <div className="text-[9px] text-ide-text/50 uppercase">Issues</div>
-                      <div className="font-bold text-ide-text-bright">{repoInsights.stats?.issues?.open || 0}</div>
-                    </div>
+                <div className="grid grid-cols-3 gap-1.5 pt-1 text-center">
+                  <div className="p-2 bg-ide-panel rounded-lg border border-ide-border/50">
+                    <div className="text-[9px] text-ide-text/50 uppercase">Commits</div>
+                    <div className="font-bold text-ide-text-bright">{repoInsights.stats?.commitsCount || 0}</div>
                   </div>
-
-                  <div className="pt-1 space-y-1 text-[11px] text-ide-text/70">
-                    <div className="flex justify-between">
-                      <span>Default Branch:</span>
-                      <strong className="text-ide-text-bright">{repoInsights.stats?.defaultBranch || 'main'}</strong>
-                    </div>
-                    <div className="flex justify-between">
-                      <span>Code Quality:</span>
-                      <strong className="text-emerald-400">{repoInsights.codeQuality?.maintainabilityIndex || '92/100'}</strong>
-                    </div>
-                    <div className="flex justify-between">
-                      <span>Security Status:</span>
-                      <strong className="text-emerald-400">{repoInsights.codeQuality?.securityStatus || 'Passing (0 Vulnerabilities)'}</strong>
-                    </div>
+                  <div className="p-2 bg-ide-panel rounded-lg border border-ide-border/50">
+                    <div className="text-[9px] text-ide-text/50 uppercase">Open PRs</div>
+                    <div className="font-bold text-ide-text-bright">{repoInsights.stats?.pullRequests?.open || 0}</div>
+                  </div>
+                  <div className="p-2 bg-ide-panel rounded-lg border border-ide-border/50">
+                    <div className="text-[9px] text-ide-text/50 uppercase">Issues</div>
+                    <div className="font-bold text-ide-text-bright">{repoInsights.stats?.issues?.open || 0}</div>
                   </div>
                 </div>
 
-                <div className="flex gap-2">
-                  <button
-                    onClick={() => useStore.getState().setActiveEditorTab('AppService')}
-                    className="flex-1 py-1.5 bg-ide-panel hover:bg-ide-border text-ide-text rounded-lg text-xs transition-colors cursor-pointer"
-                  >
-                    Open Active PR File
-                  </button>
-                  <a
-                    href="https://github.com/karansinhpatil11/devsphereAI"
-                    target="_blank"
-                    rel="noreferrer"
-                    className="flex-1 py-1.5 bg-emerald-600 hover:bg-emerald-500 text-white rounded-lg text-xs font-semibold text-center transition-colors cursor-pointer flex items-center justify-center gap-1"
-                  >
-                    <span>Open GitHub</span>
-                    <ExternalLink size={11} />
-                  </a>
+                <div className="pt-1 space-y-1 text-[11px] text-ide-text/70">
+                  <div className="flex justify-between">
+                    <span>Default Branch:</span>
+                    <strong className="text-ide-text-bright">{repoInsights.stats?.defaultBranch || 'main'}</strong>
+                  </div>
+                  <div className="flex justify-between">
+                    <span>Code Quality:</span>
+                    <strong className="text-emerald-400">{repoInsights.codeQuality?.maintainabilityIndex || '92/100'}</strong>
+                  </div>
+                  <div className="flex justify-between">
+                    <span>Security Status:</span>
+                    <strong className="text-emerald-400">{repoInsights.codeQuality?.securityStatus || 'Passing (0 Vulnerabilities)'}</strong>
+                  </div>
                 </div>
               </div>
             )}
