@@ -238,6 +238,16 @@ function fixUnclosedStringOnLine(line, explanationPoints, lineNum) {
     }
     return line + '"'
   }
+  if (inSingle) {
+    explanationPoints.push(`**Unclosed String Literal (Line ${lineNum})**: Closed unterminated \`'\` string literal.`)
+    if (/;\s*$/.test(line)) {
+      return line.replace(/;\s*$/, "');").replace(/\)\s*\);$/, ');')
+    }
+    if (/\)\s*$/.test(line)) {
+      return line.replace(/\)\s*$/, "')")
+    }
+    return line + "'"
+  }
   return line
 }
 
@@ -337,12 +347,19 @@ export function applyComprehensiveLocalFixes(code = '', language = '', targetFil
       [/^(\s*)#\s*(?:inlcude|includ|incldue)\b/gm, '$1#include', 'Corrected `#include` preprocessor directive typo.'],
       [/^(\s*)#include\s+(stdio\.h|stdlib\.h|string\.h|stdbool\.h|math\.h|ctype\.h)\b/gm, '$1#include <$2>', 'Added missing `<...>` brackets around C header include.'],
       [/\bvoid\s+main\s*\(/gi, 'int main(', 'Standardized `void main()` to ISO C `int main()`.'],
+      [/^(\s*)main\s*\(/gm, '$1int main(', 'Restored missing `int` return type on `main()`.'],
+      [/^(\s*)\(([a-zA-Z_][^()\n]*(?:==|!=|<=|>=|<|>|&&|\|\|)[^()\n]*)\)\s*\{/gm, '$1if ($2) {', 'Restored missing `if` keyword before condition block.'],
     ]
     for (const [regex, repl, msg] of cTypos) {
       if (regex.test(fixedCode)) {
         fixedCode = fixedCode.replace(regex, repl)
         explanationPoints.push(`**Syntax / Keyword Fix**: ${msg}`)
       }
+    }
+
+    if (/printf\s*\(\s*'([^']{2,})'\s*([,)])/.test(fixedCode)) {
+      fixedCode = fixedCode.replace(/printf\s*\(\s*'([^']{2,})'\s*([,)])/g, 'printf("$1"$2')
+      explanationPoints.push('**C String Literal**: Converted single-quoted string `\'...\'` in `printf` to double-quoted `"..."`.')
     }
 
     if ((/\b(printf|scanf|puts|getchar|putchar|fgets|FILE)\b/.test(fixedCode)) && !fixedCode.includes('<stdio.h>')) {
@@ -425,13 +442,21 @@ export function applyComprehensiveLocalFixes(code = '', language = '', targetFil
       [/\b(?:std::)?cout\s*>>/g, (m) => m.replace('>>', '<<'), 'Fixed reversed stream insertion operator (`cout >>` -> `cout <<`).'],
       [/\b(?:std::)?cin\s*<</g, (m) => m.replace('<<', '>>'), 'Fixed reversed stream extraction operator (`cin <<` -> `cin >>`).'],
       [/\bstd::\s*\(/g, 'std::cout << (', 'Restored missing `cout <<` identifier after `std::`.'],
+      [/\b(std::cout|cout)\s*\(/g, '$1 << (', 'Inserted missing `<<` stream insertion operator after `cout`.'],
       [/\bvoid\s+main\s*\(/gi, 'int main(', 'Standardized `void main()` to ISO C++ `int main()`.'],
+      [/^(\s*)main\s*\(/gm, '$1int main(', 'Restored missing `int` return type on `main()`.'],
+      [/^(\s*)\(([a-zA-Z_][^()\n]*(?:==|!=|<=|>=|<|>|&&|\|\|)[^()\n]*)\)\s*\{/gm, '$1if ($2) {', 'Restored missing `if` keyword before condition block.'],
     ]
     for (const [regex, repl, msg] of cppTypos) {
       if (regex.test(fixedCode)) {
         fixedCode = fixedCode.replace(regex, repl)
         explanationPoints.push(`**Syntax / Operator Fix**: ${msg}`)
       }
+    }
+
+    if (/'([^'\\\n]{2,})'/.test(fixedCode)) {
+      fixedCode = fixedCode.replace(/'([^'\\\n]{2,})'/g, '"$1"')
+      explanationPoints.push('**C++ String Literal**: Converted multi-character single quotes `\'...\'` to double quotes `"..."`.')
     }
 
     if ((/\b(cout|cin|cerr|endl)\b/.test(fixedCode)) && !fixedCode.includes('<iostream>')) {
@@ -521,9 +546,11 @@ export function applyComprehensiveLocalFixes(code = '', language = '', targetFil
       [/\b(?:Systme|Sytem|Sytsem|Systm)\.out/g, 'System.out', 'Corrected misspelled `System.out`.'],
       [/\bSystem\.out\s*\.\s*\(/g, 'System.out.println(', 'Restored missing `println` method identifier in `System.out.(...)`.'],
       [/\bSystem\.err\s*\.\s*\(/g, 'System.err.println(', 'Restored missing `println` method identifier in `System.err.(...)`.'],
+      [/\bSystem\s*\.\s*\(/g, 'System.out.println(', 'Restored missing `.out.println` in `System.(...)`.'],
       [/\bSystem\.(?:println|print)\s*\(/g, 'System.out.$&'.replace('System.out.System.', 'System.out.'), 'Added missing `.out` stream in `System.println(...)`.'],
       [/\.out\.(?:pritln|printn|prinltn|pirntln|prntln|printl)\s*\(/g, '.out.println(', 'Corrected misspelled `println` method.'],
       [/\b(?:Stirng|Strng|Sring)\b/g, 'String', 'Corrected misspelled `String` class name.'],
+      [/^(\s*)string\b(?=\s*(?:\[|args\b|[a-zA-Z_]\w*\s*[=;)]))/gm, '$1String', 'Capitalized `string` type to Java `String`.'],
       [/\b(?:publci|pubic|pbulic)\b/g, 'public', 'Corrected misspelled `public` keyword.'],
       [/\b(?:staitc|statc|staic)\b/g, 'static', 'Corrected misspelled `static` keyword.'],
       [/\b(?:viod|vod)\b/g, 'void', 'Corrected misspelled `void` keyword.'],
@@ -531,6 +558,10 @@ export function applyComprehensiveLocalFixes(code = '', language = '', targetFil
       [/\b(?:retrun|retun|reutrn)\b/g, 'return', 'Corrected misspelled `return` keyword.'],
       [/\b(?:improt|impot)\b/g, 'import', 'Corrected misspelled `import` keyword.'],
       [/\bvoid\s+mani\s*\(/g, 'void main(', 'Corrected misspelled `main` method name.'],
+      [/\bpublic\s+static\s+main\s*\(/g, 'public static void main(', 'Restored missing `void` return type in `main`.'],
+      [/^\s*static\s+void\s+main\s*\(/gm, '    public static void main(', 'Added missing `public` modifier on `main`.'],
+      [/\bpublic\s+static\s+void\s+main\s*\(\s*\)/g, 'public static void main(String[] args)', 'Restored `String[] args` parameter in `main`.'],
+      [/^(\s*)\(([a-zA-Z_][^()\n]*(?:==|!=|<=|>=|<|>|&&|\|\|)[^()\n]*)\)\s*\{/gm, '$1if ($2) {', 'Restored missing `if` keyword before condition block.'],
     ]
     for (const [regex, repl, msg] of javaTypos) {
       if (regex.test(fixedCode)) {
@@ -543,10 +574,28 @@ export function applyComprehensiveLocalFixes(code = '', language = '', targetFil
       }
     }
 
-    // Bare println(...) or print(...) without System.out.
+    // Bare out.println(...) or println(...) / print(...) without System.out.
+    if (/^\s*out\.(println|print)\s*\(/m.test(fixedCode)) {
+      fixedCode = fixedCode.replace(/^(\s*)out\.(println|print)\s*\(/gm, '$1System.out.$2(')
+      explanationPoints.push('**Missing `System.` Receiver**: Prefixed `out.println` with `System.`.')
+    }
     if (/^\s*(println|print)\s*\(/m.test(fixedCode) && !/\bvoid\s+(?:println|print)\s*\(/.test(fixedCode)) {
       fixedCode = fixedCode.replace(/^(\s*)(println|print)\s*\(/gm, '$1System.out.$2(')
       explanationPoints.push('**Missing Output Receiver**: Added `System.out.` before standalone `println`/`print` call.')
+    }
+
+    // Wrap snippet in class if user omitted class wrapper in .java file
+    if (!/\b(?:class|interface|record|enum)\s+\w+/.test(fixedCode)) {
+      const clsName = targetFile && targetFile.endsWith('.java')
+        ? targetFile.replace(/\.java$/, '').replace(/[^a-zA-Z0-9_]/g, '') || 'Main'
+        : 'Main'
+      const bodyLines = fixedCode.split('\n').map((l) => `        ${l}`).join('\n')
+      if (/public\s+static\s+void\s+main/.test(fixedCode)) {
+        fixedCode = `public class ${clsName} {\n${fixedCode.split('\n').map((l) => `    ${l}`).join('\n')}\n}`
+      } else {
+        fixedCode = `public class ${clsName} {\n    public static void main(String[] args) {\n${bodyLines}\n    }\n}`
+      }
+      explanationPoints.push(`**Missing Class Wrapper**: Wrapped statements inside \`public class ${clsName}\`.`)
     }
 
     if (/(?:public\s+|static\s+|protected\s+|private\s+)*void\s*\(\s*(?:String\s*\[\s*\]|String\s*\.\.\.)/i.test(fixedCode)) {
@@ -614,6 +663,80 @@ export function applyComprehensiveLocalFixes(code = '', language = '', targetFil
     }
     fixedCode = balanceDelimiters(fixedCode, explanationPoints)
   } else if (lang === 'python') {
+    if (fixedCode.includes('\t')) {
+      fixedCode = fixedCode.replace(/\t/g, '    ')
+      explanationPoints.push('**Indentation**: Normalized tab characters to 4 spaces.')
+    }
+
+    // Fix malformed 4+ quote docstring delimiters ("""" -> """)
+    if (/^[ \t]*(?:"{4,}|'{4,})\s*$/m.test(fixedCode)) {
+      fixedCode = fixedCode
+        .replace(/^([ \t]*)"{4,}\s*$/gm, '$1"""')
+        .replace(/^([ \t]*)'{4,}\s*$/gm, "$1'''")
+      explanationPoints.push('**Docstring Delimiter**: Normalized malformed `""""`/`\'\'\'\'` delimiter to triple quotes (`"""`/`\'\'\'`).')
+    }
+
+    // Fix missing `if` on __name__ == '__main__' guard (including accidental single `=` or stray indentation)
+    fixedCode = fixedCode.replace(
+      /^([ \t]*)(?:if\s+)?(__name__\s*={1,3}\s*['"]__main__['"])\s*:?\s*$/gm,
+      (full, indent, expr, offset) => {
+        const hadIf = /^\s*if\s+/.test(full)
+        const fixedExpr = expr.replace(/={1,3}/, '==')
+        const needsIndentSnap = indent.length > 0 && indent.length < 4
+        if (!hadIf || expr !== fixedExpr || needsIndentSnap || !full.trim().endsWith(':')) {
+          const lineNum = fixedCode.slice(0, offset).split('\n').length
+          const reasons = []
+          if (!hadIf) reasons.push('restored missing `if` keyword')
+          if (expr !== fixedExpr) reasons.push('corrected `=`/`===` to `==`')
+          if (needsIndentSnap) reasons.push('aligned module-level indentation')
+          if (!full.trim().endsWith(':')) reasons.push('added trailing `:`')
+          explanationPoints.push(`**Entry Guard Fix (Line ${lineNum})**: ${reasons.join(', ')} in \`if ${fixedExpr}:\`.`)
+          return `${needsIndentSnap ? '' : indent}if ${fixedExpr}:`
+        }
+        return full
+      }
+    )
+
+    // Fix missing `if` or `for` before bare conditional/iteration headers ending with `:` (e.g. `x > 5:`, `a == b:`, `i in range(5):`)
+    const pyHeaderLines = fixedCode.split('\n')
+    const pyHeaderKeywordRe = /^(?:if|elif|else|for|while|def|class|try|except|finally|with|match|case|return|yield|assert|raise|del|import|from|pass|break|continue|lambda)\b/
+    let openPairDepth = 0
+    let inTripleDoc = false
+    for (let i = 0; i < pyHeaderLines.length; i++) {
+      const rawLine = pyHeaderLines[i]
+      const trimmed = rawLine.trim()
+      const tripleMatches = (trimmed.match(/"""|'''/g) || []).length
+      if (tripleMatches % 2 === 1) {
+        inTripleDoc = !inTripleDoc
+        continue
+      }
+      if (inTripleDoc || !trimmed || trimmed.startsWith('#')) continue
+
+      if (
+        openPairDepth === 0 &&
+        trimmed.endsWith(':') &&
+        !pyHeaderKeywordRe.test(trimmed) &&
+        !/^[a-zA-Z_]\w*\s*\([^)]*\)\s*:$/.test(trimmed) // handled by missing-`def` below
+      ) {
+        const exprBody = trimmed.slice(0, -1).trim()
+        const indent = rawLine.match(/^[ \t]*/)[0]
+        if (/^[a-zA-Z_]\w*(?:\s*,\s*[a-zA-Z_]\w*)*\s+in\s+(?:range|enumerate|zip|reversed|sorted)\s*\(/.test(exprBody)) {
+          pyHeaderLines[i] = `${indent}for ${exprBody}:`
+          explanationPoints.push(`**Missing \`for\` Keyword (Line ${i + 1})**: Added \`for\` before \`${exprBody}:\`.`)
+        } else if (/(?:==|!=|<=|>=|<|>|\bis\b|\bis\s+not\b|\bnot\s+in\b|\band\b|\bor\b|^not\s+)/.test(exprBody)) {
+          pyHeaderLines[i] = `${indent}if ${exprBody}:`
+          explanationPoints.push(`**Missing \`if\` Keyword (Line ${i + 1})**: Added \`if\` before \`${exprBody}:\`.`)
+        }
+      }
+
+      const codeOnly = trimmed.replace(/(["'])(?:\\.|(?!\1).)*\1/g, '')
+      for (const ch of codeOnly) {
+        if (ch === '(' || ch === '[' || ch === '{') openPairDepth++
+        else if ((ch === ')' || ch === ']' || ch === '}') && openPairDepth > 0) openPairDepth--
+      }
+    }
+    fixedCode = pyHeaderLines.join('\n')
+
     // Missing 'def' keyword before function definition: e.g. main(): or solve(a, b):
     const pyReserved = new Set(['if', 'elif', 'else', 'while', 'for', 'with', 'except', 'finally', 'try', 'class', 'def', 'match', 'case', 'return', 'yield', 'assert', 'del', 'raise', 'lambda', 'print'])
     fixedCode = fixedCode.replace(
@@ -653,13 +776,17 @@ export function applyComprehensiveLocalFixes(code = '', language = '', targetFil
       }
     }
 
-    if (/print\s+"([^"]*)"/.test(fixedCode)) {
-      fixedCode = fixedCode.replace(/print\s+"([^"]*)"/g, 'print("$1")')
-      explanationPoints.push('**Python 3 Syntax**: Converted `print "..."` to `print("...")`.')
+    if (/===|!==/.test(fixedCode)) {
+      fixedCode = fixedCode.replace(/===/g, '==').replace(/!==/g, '!=')
+      explanationPoints.push('**Comparison Operator**: Converted JS-style `===`/`!==` to Python `==`/`!=`.')
     }
-    if (/print\s+'([^']*)'/.test(fixedCode)) {
-      fixedCode = fixedCode.replace(/print\s+'([^']*)'/g, "print('$1')")
-      explanationPoints.push("**Python 3 Syntax**: Converted `print '...'` to `print('...')`.")
+    if (/^([ \t]*)def\s+([a-zA-Z_]\w*)\s*:\s*$/gm.test(fixedCode)) {
+      fixedCode = fixedCode.replace(/^([ \t]*)def\s+([a-zA-Z_]\w*)\s*:\s*$/gm, '$1def $2():')
+      explanationPoints.push('**Function Header**: Added missing `()` parameter list in `def ...:`.')
+    }
+    if (/^([ \t]*)print\s+(?!\()(.+)$/gm.test(fixedCode)) {
+      fixedCode = fixedCode.replace(/^([ \t]*)print\s+(?!\()([^#\n]+?)(\s*(?:#.*)?)$/gm, '$1print($2)$3')
+      explanationPoints.push('**Python 3 `print()` Syntax**: Wrapped `print` arguments in parentheses `(...)`.')
     }
     if (/(?:===?|\b==|\bis\b)\s*null\b/i.test(fixedCode)) {
       fixedCode = fixedCode.replace(/(?:===?|\b==|\bis\b)\s*null\b/gi, 'is None')
@@ -670,36 +797,60 @@ export function applyComprehensiveLocalFixes(code = '', language = '', targetFil
       explanationPoints.push('**Comparison Operator**: Replaced `=` with `==` in conditional.')
     }
 
-    if (fixedCode.includes('\t')) {
-      fixedCode = fixedCode.replace(/\t/g, '    ')
-      explanationPoints.push('**Indentation**: Normalized tab characters to 4 spaces.')
-    }
-
     const pyLines = fixedCode.split('\n')
     const repairedPyLines = []
+    const indentStack = [0]
+    let pyInTriple = false
+    let pyPairDepth = 0
     for (let i = 0; i < pyLines.length; i++) {
       let line = pyLines[i].trim().startsWith('#') ? pyLines[i] : fixUnclosedStringOnLine(pyLines[i], explanationPoints, i + 1)
       const trimmed = line.trim()
-      if (
-        trimmed &&
-        !trimmed.startsWith('#') &&
-        /^(?:def|class|if|elif|else|for|while|try|except|finally|with)\b/.test(trimmed) &&
-        !trimmed.endsWith(':') &&
-        !trimmed.endsWith('\\')
-      ) {
-        line = line.replace(/\s*$/, ':')
-        explanationPoints.push(`**Missing Colon (Line ${i + 1})**: Added required \`:\` at block header.`)
-      }
-      if (repairedPyLines.length > 0) {
-        const prev = repairedPyLines[repairedPyLines.length - 1]
+      const tMatches = (trimmed.match(/"""|'''/g) || []).length
+
+      if (!pyInTriple && pyPairDepth === 0 && trimmed && !trimmed.startsWith('#')) {
+        if (
+          /^(?:def|class|if|elif|else|for|while|try|except|finally|with)\b/.test(trimmed) &&
+          !trimmed.endsWith(':') &&
+          !trimmed.endsWith('\\')
+        ) {
+          line = line.replace(/\s*$/, ':')
+          explanationPoints.push(`**Missing Colon (Line ${i + 1})**: Added required \`:\` at block header.`)
+        }
+
+        const prev = repairedPyLines.filter((l) => l.trim() && !l.trim().startsWith('#')).slice(-1)[0] || ''
         const prevTrim = prev.trim()
-        if (prevTrim.endsWith(':') && !prevTrim.startsWith('#') && trimmed && !trimmed.startsWith('#')) {
+        const curIndent = line.match(/^\s*/)[0].length
+        if (prevTrim.endsWith(':')) {
           const prevIndent = prev.match(/^\s*/)[0].length
-          const curIndent = line.match(/^\s*/)[0].length
           if (curIndent <= prevIndent && !/^(elif|else|except|finally)\b/.test(trimmed)) {
-            line = ' '.repeat(prevIndent + 4) + trimmed
+            const targetIndent = prevIndent + 4
+            line = ' '.repeat(targetIndent) + trimmed
+            indentStack.push(targetIndent)
             explanationPoints.push(`**Indentation Fix (Line ${i + 1})**: Indented suite under \`${prevTrim.split(/\s+/)[0]}\` block.`)
+          } else if (curIndent > prevIndent) {
+            indentStack.push(curIndent)
           }
+        } else if (!indentStack.includes(curIndent)) {
+          // Snap stray unaligned dedent/indent (e.g. 1 leading space) back to nearest outer block indent
+          while (indentStack.length > 1 && indentStack[indentStack.length - 1] > curIndent) {
+            indentStack.pop()
+          }
+          const snappedIndent = indentStack[indentStack.length - 1] ?? 0
+          line = ' '.repeat(snappedIndent) + trimmed
+          explanationPoints.push(`**Indentation Fix (Line ${i + 1})**: Aligned indentation to column ${snappedIndent}.`)
+        } else {
+          while (indentStack.length > 1 && indentStack[indentStack.length - 1] > curIndent) {
+            indentStack.pop()
+          }
+        }
+      }
+
+      if (tMatches % 2 === 1) pyInTriple = !pyInTriple
+      if (!pyInTriple && trimmed && !trimmed.startsWith('#')) {
+        const strippedQuotes = trimmed.replace(/(["'])(?:\\.|(?!\1).)*\1/g, '')
+        for (const ch of strippedQuotes) {
+          if (ch === '(' || ch === '[' || ch === '{') pyPairDepth++
+          else if ((ch === ')' || ch === ']' || ch === '}') && pyPairDepth > 0) pyPairDepth--
         }
       }
       repairedPyLines.push(line)
@@ -723,13 +874,17 @@ export function applyComprehensiveLocalFixes(code = '', language = '', targetFil
     const jsTypos = [
       [/\b(?:conosle|cosnole|consol|consoel)\./g, 'console.', 'Corrected misspelled `console` identifier.'],
       [/\bconsole\s*\.\s*\(/g, 'console.log(', 'Restored missing `log` method identifier in `console.(...)`.'],
-      [/\b(?:fucntion|functoin|funtion|funciton)\b/g, 'function', 'Corrected misspelled `function` keyword.'],
+      [/\bconsole\.(?:lgo|olg|loog)\s*\(/g, 'console.log(', 'Corrected misspelled `console.log(` call.'],
+      [/^(\s*)log\s*\(/gm, '$1console.log(', 'Added missing `console.` receiver before `log(`.'],
+      [/\b(?:fucntion|functoin|funtion|funciton|functon)\b/g, 'function', 'Corrected misspelled `function` keyword.'],
       [/\b(?:retrun|retun|reutrn)\b/g, 'return', 'Corrected misspelled `return` keyword.'],
-      [/\b(?:cosnt|conts|conset)\b/g, 'const', 'Corrected misspelled `const` keyword.'],
+      [/\b(?:cosnt|conts|conset|cnst)\b/g, 'const', 'Corrected misspelled `const` keyword.'],
       [/\bdocumnt\./g, 'document.', 'Corrected misspelled `document` reference.'],
       [/\.lenght\b/g, '.length', 'Corrected misspelled `.length` property.'],
       [/\bparsInt\s*\(/g, 'parseInt(', 'Corrected misspelled `parseInt(` call.'],
       [/\bJSON\.pars\s*\(/g, 'JSON.parse(', 'Corrected misspelled `JSON.parse(` call.'],
+      [/^(\s*)\(([a-zA-Z_][^()\n]*(?:==|!=|<=|>=|<|>|&&|\|\|)[^()\n]*)\)\s*\{/gm, '$1if ($2) {', 'Restored missing `if` keyword before condition block.'],
+      [/(\b(?:const|let|var)\s+[a-zA-Z_$][a-zA-Z0-9_$]*\s*=\s*\([^)\n]*\))\s*\{/g, '$1 => {', 'Restored missing `=>` arrow in arrow function.'],
     ]
     for (const [regex, repl, msg] of jsTypos) {
       if (regex.test(fixedCode)) {

@@ -1096,6 +1096,7 @@ public class AppService {
           : ''
         instruction = `You are an expert AI coding assistant (like ChatGPT / Claude) inside an IDE.
 Analyze ONLY the ${activeLang.toUpperCase()} file "${targetFile}" provided below from the user's code editor and fix ALL errors (syntax, missing keywords/statements, compiler errors, headers/imports, runtime bugs, and logic issues).
+Do NOT stop at the first reported error — check EVERY line carefully for missing keywords/statements (e.g. missing \`if\`, \`elif\`, \`else\`, \`for\`, \`while\`, \`def\`, \`return\`, \`import\`, \`#include\`, method names like \`println\`/\`log\`, semicolons, quotes, brackets) as well as indentation errors, and fix ALL of them.
 ${diagBlock}${userNote}
 Write your response clearly like ChatGPT or Claude:
 1. Briefly explain each error you found in "${targetFile}" (with the line/reason) and how you fixed it. Use Markdown backticks (\`code\`), never HTML tags like <code>.
@@ -1140,40 +1141,82 @@ Do NOT add a trailing header after the explanation before the code block.`
             }
           }
         }
-        const postCheck = await runSyntaxAndCompilerCheck(finalCode, activeLang, targetFile)
+        const postCheck = await runSyntaxAndCompilerCheck(finalCode, activeLang, targetFile, true)
         if (postCheck.compilerChecked && !postCheck.compilerOk && postCheck.diagnostics.length > 0) {
-          try {
-            const retryRes = await generateContentWithFallback({
-              model: genResult.modelUsed,
-              contents: [
-                {
-                  role: 'user',
-                  parts: [{
-                    text: `Your previous fix for "${targetFile}" (${activeLang}) still failed compilation/syntax check with:\n\`\`\`text\n${postCheck.diagnostics.join('\n')}\n\`\`\`\nFix this completely and return ONLY the COMPLETE valid ${activeLang} code inside \`\`\`${activeLang}\n...\n\`\`\` fences.\n\nCurrent Code:\n\`\`\`${activeLang}\n${finalCode}\n\`\`\``,
-                  }],
-                },
-              ],
-              config: { temperature: 0.0, maxOutputTokens: 4096 },
-              timeoutMs: 10000,
-            })
-            const retryParsed = parseGeminiOutput(retryRes.text)
-            if (retryParsed.code) {
-              const verifyRetry = await runSyntaxAndCompilerCheck(retryParsed.code, activeLang, targetFile)
-              if (verifyRetry.compilerOk || !verifyRetry.compilerChecked) {
-                finalCode = retryParsed.code
-                extraThought = ' Verified clean compilation after refinement.'
+          // 1. Try deterministic syntax/missing-keyword repair on Gemini output first
+          const localOnAi = applyComprehensiveLocalFixes(finalCode, activeLang, targetFile, postCheck.diagnostics)
+          let repairedCleanly = false
+          if (localOnAi.code && localOnAi.code.trim() !== finalCode.trim()) {
+            const verifyLocalOnAi = await runSyntaxAndCompilerCheck(localOnAi.code, activeLang, targetFile, true)
+            if (verifyLocalOnAi.compilerOk) {
+              finalCode = localOnAi.code
+              parsed.content = `${parsed.content}\n\n${localOnAi.content}`
+              extraThought = ' Applied deterministic syntax/keyword verification fix.'
+              repairedCleanly = true
+            }
+          }
+
+          // 2. Otherwise ask Gemini to refine with the new compiler error
+          if (!repairedCleanly) {
+            try {
+              const retryRes = await generateContentWithFallback({
+                model: genResult.modelUsed,
+                contents: [
+                  {
+                    role: 'user',
+                    parts: [{
+                      text: `Your previous fix for "${targetFile}" (${activeLang}) still failed compilation/syntax check with:\n\`\`\`text\n${postCheck.diagnostics.join('\n')}\n\`\`\`\nFix EVERY remaining error (especially missing keywords like \`if\`, \`def\`, method names, headers, or indentation) and return ONLY the COMPLETE valid ${activeLang} code inside \`\`\`${activeLang}\n...\n\`\`\` fences.\n\nCurrent Code:\n\`\`\`${activeLang}\n${finalCode}\n\`\`\``,
+                    }],
+                  },
+                ],
+                config: { temperature: 0.0, maxOutputTokens: 4096 },
+                timeoutMs: 10000,
+              })
+              const retryParsed = parseGeminiOutput(retryRes.text)
+              if (retryParsed.code) {
+                const verifyRetry = await runSyntaxAndCompilerCheck(retryParsed.code, activeLang, targetFile, true)
+                if (verifyRetry.compilerOk) {
+                  finalCode = retryParsed.code
+                  extraThought = ' Verified clean compilation after refinement.'
+                  repairedCleanly = true
+                } else {
+                  const localOnRetry = applyComprehensiveLocalFixes(retryParsed.code, activeLang, targetFile, verifyRetry.diagnostics)
+                  if (localOnRetry.code && localOnRetry.code.trim() !== retryParsed.code.trim()) {
+                    const verifyLocalRetry = await runSyntaxAndCompilerCheck(localOnRetry.code, activeLang, targetFile, true)
+                    if (verifyLocalRetry.compilerOk || !verifyLocalRetry.compilerChecked) {
+                      finalCode = localOnRetry.code
+                      extraThought = ' Applied local compiler diagnostic repair after refinement.'
+                      repairedCleanly = verifyLocalRetry.compilerOk
+                    }
+                  } else if (!verifyRetry.compilerChecked) {
+                    finalCode = retryParsed.code
+                  }
+                }
+              }
+            } catch { }
+          }
+
+          // 3. Final deterministic fallback against original editor code if still failing
+          if (!repairedCleanly) {
+            const finalVerify = await runSyntaxAndCompilerCheck(finalCode, activeLang, targetFile, true)
+            if (!finalVerify.compilerChecked || !finalVerify.compilerOk) {
+              const localOnOrig = applyComprehensiveLocalFixes(activeCode, activeLang, targetFile, preDiagnostics)
+              if (localOnOrig.code && localOnOrig.code.trim() !== activeCode.trim()) {
+                const verifyOrig = await runSyntaxAndCompilerCheck(localOnOrig.code, activeLang, targetFile, true)
+                if (verifyOrig.compilerOk || !finalVerify.compilerChecked) {
+                  finalCode = localOnOrig.code
+                  parsed.content = localOnOrig.content
+                  extraThought = ' Applied deterministic multi-pass repair.'
+                }
               }
             }
-          } catch { }
-
-          // Deterministic fallback if compiler errors still remain
-          const finalVerify = await runSyntaxAndCompilerCheck(finalCode, activeLang, targetFile, false)
-          if (finalVerify.compilerChecked && !finalVerify.compilerOk) {
-            const localFix = applyComprehensiveLocalFixes(finalCode, activeLang, targetFile, finalVerify.diagnostics)
-            if (localFix.code && localFix.code.trim() !== finalCode.trim()) {
-              finalCode = localFix.code
-              extraThought = ' Applied local compiler diagnostic repair.'
-            }
+          }
+        } else if (!postCheck.compilerChecked) {
+          // Even when sandbox is unreachable, apply deterministic syntax repairs if AI left any obvious syntax bug
+          const localSafe = applyComprehensiveLocalFixes(finalCode, activeLang, targetFile, [])
+          if (localSafe.code && localSafe.code.trim() !== finalCode.trim()) {
+            finalCode = localSafe.code
+            extraThought = ' Applied deterministic syntax verification pass.'
           }
         } else if (postCheck.compilerChecked && postCheck.compilerOk) {
           extraThought = ' Verified clean syntax/compilation.'
