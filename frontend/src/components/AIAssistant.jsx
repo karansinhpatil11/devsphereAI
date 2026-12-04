@@ -79,30 +79,55 @@ function CodeBlock({ code, language }) {
 function FormattedText({ content }) {
   if (!content) return null
   const lines = content.split('\n')
+
+  const renderInline = (text) => {
+    const parts = text.split(/(\*\*.*?\*\*|`.*?`)/g)
+    return parts.map((part, pIdx) => {
+      if (part.startsWith('**') && part.endsWith('**')) {
+        return (
+          <strong key={pIdx} className="font-semibold text-ide-text-bright">
+            {part.slice(2, -2)}
+          </strong>
+        )
+      }
+      if (part.startsWith('`') && part.endsWith('`')) {
+        return (
+          <code key={pIdx} className="px-1 py-0.5 rounded bg-ide-bg border border-ide-border text-ide-accent font-mono text-[11px]">
+            {part.slice(1, -1)}
+          </code>
+        )
+      }
+      return part
+    })
+  }
+
   return (
     <div className="space-y-1.5 leading-relaxed">
       {lines.map((line, lIdx) => {
-        if (!line.trim()) return <div key={lIdx} className="h-1" />
-        const parts = line.split(/(\*\*.*?\*\*|`.*?`)/g)
+        const trimmed = line.trim()
+        if (!trimmed) return <div key={lIdx} className="h-1" />
+        if (/^---+$/.test(trimmed)) {
+          return <hr key={lIdx} className="border-ide-border/60 my-1.5" />
+        }
+        const headingMatch = trimmed.match(/^(#{1,4})\s+(.*)$/)
+        if (headingMatch) {
+          return (
+            <h4 key={lIdx} className="font-bold text-ide-accent text-xs pt-1">
+              {renderInline(headingMatch[2])}
+            </h4>
+          )
+        }
+        if (/^[-*•]\s+/.test(trimmed)) {
+          return (
+            <div key={lIdx} className="flex gap-1.5 pl-1 leading-relaxed">
+              <span className="text-ide-accent shrink-0">•</span>
+              <span>{renderInline(trimmed.replace(/^[-*•]\s+/, ''))}</span>
+            </div>
+          )
+        }
         return (
           <p key={lIdx} className="leading-relaxed">
-            {parts.map((part, pIdx) => {
-              if (part.startsWith('**') && part.endsWith('**')) {
-                return (
-                  <strong key={pIdx} className="font-semibold text-ide-text-bright">
-                    {part.slice(2, -2)}
-                  </strong>
-                )
-              }
-              if (part.startsWith('`') && part.endsWith('`')) {
-                return (
-                  <code key={pIdx} className="px-1 py-0.5 rounded bg-ide-bg border border-ide-border text-ide-accent font-mono text-[11px]">
-                    {part.slice(1, -1)}
-                  </code>
-                )
-              }
-              return part
-            })}
+            {renderInline(line)}
           </p>
         )
       })}
@@ -113,6 +138,7 @@ function FormattedText({ content }) {
 // ── Message Component ─────────────────────────────────
 function ChatMessage({ message, onApplyCode }) {
   const isUser = message.role === 'user'
+  const [applied, setApplied] = useState(false)
 
   return (
     <div className={`flex gap-2.5 slide-in ${isUser ? 'flex-row-reverse' : ''}`}>
@@ -160,10 +186,18 @@ function ChatMessage({ message, onApplyCode }) {
         {!isUser && message.code && (
           <div className="flex gap-2 mt-1 flex-wrap">
             <button
-              onClick={() => onApplyCode?.('apply', message)}
-              className="flex items-center gap-1 text-[10px] px-2.5 py-1 rounded-lg bg-ide-accent/20 border border-ide-accent/40 text-ide-accent hover:bg-ide-accent/30 transition-colors cursor-pointer font-semibold"
+              onClick={() => {
+                onApplyCode?.('apply', message)
+                setApplied(true)
+              }}
+              className={`flex items-center gap-1 text-[10px] px-2.5 py-1 rounded-lg border transition-colors cursor-pointer font-semibold ${
+                applied
+                  ? 'bg-emerald-500/20 border-emerald-500/40 text-emerald-300'
+                  : 'bg-ide-accent/20 border-ide-accent/40 text-ide-accent hover:bg-ide-accent/30'
+              }`}
             >
-              <Pencil size={10} /> ⚡ Apply Fix to Editor
+              {applied ? <CheckCircle2 size={10} /> : <Pencil size={10} />}
+              {applied ? `Applied to ${message.targetFile || 'Editor'}` : '⚡ Apply Fix'}
             </button>
             <button
               onClick={() => onApplyCode?.('save_new', message)}
@@ -271,9 +305,10 @@ function detectTaskIntent(prompt, activeFile = null) {
 
   // 5a. Fix Bug Intent (Only Fix Bug option can fix code across all 5 languages)
   if (
-    /\b(?:fix|repair|heal|resolve|patch|solve|correct|debug)\b/i.test(lower) &&
-    /\b(?:bugs?|errors?|flaws?|issues?|syntax|compile|runtime|logic|code|program|script|c\+\+|cpp|java|python|javascript|c)\b/i.test(lower) ||
-    /^(?:fix|repair|heal|patch|debug)\s*(?:bugs?|code|errors?|it|this)?$/i.test(lower) ||
+    (/\b(?:fix|repair|heal|resolve|patch|solve|correct|debug)\b/i.test(lower) &&
+      /\b(?:bugs?|errors?|flaws?|issues?|syntax|compile|runtime|logic|code|program|script|c\+\+|cpp|java|python|javascript|c)\b/i.test(lower)) ||
+    /^(?:fix|repair|heal|patch|debug|solve)\s*(?:bugs?|code|errors?|it|this)?$/i.test(lower) ||
+    /\b(?:fix|solve|debug)\s+(?:this|my)\b/i.test(lower) ||
     /\bidentify\s+and\s+fix\b/i.test(lower) ||
     /\bplease\s+fix\b/i.test(lower)
   ) {
@@ -503,7 +538,29 @@ export default function AIAssistant() {
 
   // Get active file info dynamically from editor
   const getActiveFileInfo = () => {
-    // If the active editor has live code in window.__ideActiveCode, prioritize it
+    const tab = activeEditorTab
+    if (tab && tab !== 'welcome' && tab !== 'compiler') {
+      // Prioritize exact live editor content for the open file
+      if (
+        window.__ideActiveCode &&
+        typeof window.__ideActiveCode.content === 'string' &&
+        (window.__ideActiveCode.fileKey === tab ||
+          window.__ideActiveCode.name === tab ||
+          window.__ideActiveCode.name?.replace(/\.[^.]+$/, '') === tab.replace(/\.[^.]+$/, ''))
+      ) {
+        return {
+          name: window.__ideActiveCode.name,
+          lang: window.__ideActiveCode.lang || detectLanguage(window.__ideActiveCode.name),
+          code: window.__ideActiveCode.content,
+        }
+      }
+      const file = fileCache[tab]
+      if (file) return { name: file.name, lang: file.lang || detectLanguage(file.name), code: file.content || '' }
+      const key = Object.keys(fileCache).find((k) => k.toLowerCase() === tab.toLowerCase() || k.toLowerCase().startsWith(tab.toLowerCase()))
+      if (key && fileCache[key]) return { name: fileCache[key].name, lang: fileCache[key].lang || detectLanguage(key), code: fileCache[key].content || '' }
+      return { name: tab, lang: detectLanguage(tab), code: '' }
+    }
+
     if (window.__ideActiveCode && typeof window.__ideActiveCode.content === 'string') {
       return {
         name: window.__ideActiveCode.name,
@@ -512,19 +569,11 @@ export default function AIAssistant() {
       }
     }
 
-    const tab = activeEditorTab
-    if (!tab || tab === 'welcome' || tab === 'compiler') {
-      const defaultFile = fileCache['Main.java'] || fileCache['AppService.java'] || fileCache['Main.js'] || Object.values(fileCache)[0]
-      if (defaultFile) {
-        return { name: defaultFile.name, lang: defaultFile.lang || detectLanguage(defaultFile.name), code: defaultFile.content || '' }
-      }
-      return { name: 'Main.java', lang: 'java', code: '' }
+    const defaultFile = fileCache['Main.java'] || fileCache['AppService.java'] || fileCache['Main.js'] || Object.values(fileCache)[0]
+    if (defaultFile) {
+      return { name: defaultFile.name, lang: defaultFile.lang || detectLanguage(defaultFile.name), code: defaultFile.content || '' }
     }
-    const file = fileCache[tab]
-    if (file) return { name: file.name, lang: file.lang || detectLanguage(file.name), code: file.content || '' }
-    const key = Object.keys(fileCache).find((k) => k.toLowerCase() === tab.toLowerCase() || k.toLowerCase().startsWith(tab.toLowerCase()))
-    if (key && fileCache[key]) return { name: fileCache[key].name, lang: fileCache[key].lang || detectLanguage(key), code: fileCache[key].content || '' }
-    return { name: tab, lang: detectLanguage(tab), code: '' }
+    return { name: 'Main.java', lang: 'java', code: '' }
   }
 
   // Apply fixed/modified code directly into the active Code Editor
@@ -532,14 +581,18 @@ export default function AIAssistant() {
     if (typeof newCode !== 'string' || !newCode.trim()) return null
     const active = getActiveFileInfo()
     const resolvedTarget =
+      (activeEditorTab && activeEditorTab !== 'welcome' && activeEditorTab !== 'compiler' ? active.name || activeEditorTab : null) ||
       (targetFilename && targetFilename !== 'welcome' && targetFilename !== 'compiler' ? targetFilename : null) ||
-      (activeEditorTab && activeEditorTab !== 'welcome' && activeEditorTab !== 'compiler' ? activeEditorTab : null) ||
       active.name ||
       'Main.java'
 
     if (fileCache[resolvedTarget]) {
       fileCache[resolvedTarget].content = newCode
       if (targetLang) fileCache[resolvedTarget].lang = targetLang
+    }
+    if (activeEditorTab && fileCache[activeEditorTab]) {
+      fileCache[activeEditorTab].content = newCode
+      if (targetLang) fileCache[activeEditorTab].lang = targetLang
     }
     const base = resolvedTarget.replace(/\.[^.]+$/, '')
     if (fileCache[base]) {
@@ -555,6 +608,7 @@ export default function AIAssistant() {
         detail: { code: newCode, filename: resolvedTarget, lang: targetLang },
       })
     )
+    window.__ideLastCompilerError = null
     updateFile(resolvedTarget, newCode, 'ai')
     if (activeEditorTab === 'welcome' || !activeEditorTab) {
       openFile(resolvedTarget)
@@ -565,7 +619,15 @@ export default function AIAssistant() {
   // ── 1. AI Coding Assistant Actions (Explain, Fix, Refactor, Tests) ─
   const handleCodingAction = async (action, promptText = '') => {
     let activeFile = getActiveFileInfo()
-    if (!activeFile.code) {
+    if (!activeFile.code || !activeFile.code.trim()) {
+      if (action === 'fix_bugs') {
+        setActiveMode('chat')
+        addChatMessage({
+          role: 'assistant',
+          content: `Please open or write code in the **Code Editor** first (e.g. \`.c\`, \`.cpp\`, \`.java\`, \`.py\`, or \`.js\`), then click **Fix Bugs** so I can analyze it and suggest the fixed code.`,
+        })
+        return
+      }
       const defaultFile = fileCache['AppService.java'] || fileCache['Main.js'] || Object.values(fileCache)[0]
       if (defaultFile) {
         activeFile = { name: defaultFile.name, lang: defaultFile.lang || 'java', code: defaultFile.content }
@@ -610,8 +672,8 @@ export default function AIAssistant() {
 
         addChatMessage({
           role: 'assistant',
-          thought: data.thought || `Scanned ${activeFile.name} (${fixedLang}) with Gemini Agent for errors and missing statements.`,
-          content: `🛠️ **Gemini Bug Scan & Fix Suggestion for \`${targetFile}\` (${fixedLang?.toUpperCase()})**\n\n${data.content || 'Identified issues and prepared the corrected code.'}\n\n👇 **Review the suggested code below and click \`⚡ Apply Fix to Editor\` to update \`${targetFile}\`:**`,
+          thought: data.thought || `Scanned ${activeFile.name} (${fixedLang}) with Gemini Agent.`,
+          content: `${data.content || `Identified and resolved the errors in \`${targetFile}\`.`}\n\nClick **⚡ Apply Fix** below to update \`${targetFile}\` in your Code Editor:`,
           code: data.code,
           codeLanguage: fixedLang,
           targetFile,
@@ -1127,8 +1189,8 @@ export default function AIAssistant() {
 
         addChatMessage({
           role: 'assistant',
-          thought: fixData.thought || `Scanned ${activeFile.name} (${fixedLang?.toUpperCase()}) with Gemini Agent for errors and missing statements.`,
-          content: `🛠️ **Gemini Bug Scan & Fix Suggestion for \`${targetFile}\` (${fixedLang?.toUpperCase()})**\n\n${fixData.content || 'Identified issues and prepared the corrected code.'}\n\n👇 **Click \`⚡ Apply Fix to Editor\` below to update \`${targetFile}\`:**`,
+          thought: fixData.thought || `Scanned ${activeFile.name} (${fixedLang?.toUpperCase()}) with Gemini Agent.`,
+          content: `${fixData.content || `Identified and resolved the errors in \`${targetFile}\`.`}\n\nClick **⚡ Apply Fix** below to update \`${targetFile}\` in your Code Editor:`,
           code: fixData.code,
           codeLanguage: fixedLang,
           targetFile,
@@ -1210,22 +1272,8 @@ export default function AIAssistant() {
           updateFile(targetFile, responseCode, 'ai')
           fileAction = 'modified'
           taskExecutedNote = `\n\n⚡ **Task Executed:** Automatically updated \`${targetFile}\` in the code editor.`
-        } else {
-          // If code was generated and active file exists, automatically check if user intended code update
-          if (/\b(?:fix|refactor|error|bug|clean|add|update)\b/i.test(message) && activeFile.name && activeFile.name !== 'welcome') {
-            targetFile = activeFile.name
-            if (window.__ideSetEditorCode) {
-              window.__ideSetEditorCode(responseCode, targetFile)
-            }
-            window.dispatchEvent(
-              new CustomEvent('ide-code-updated', {
-                detail: { code: responseCode, filename: targetFile },
-              })
-            )
-            updateFile(targetFile, responseCode, 'ai')
-            fileAction = 'modified'
-            taskExecutedNote = `\n\n⚡ **Task Executed:** Applied code changes directly to \`${targetFile}\`.`
-          }
+        } else if (activeFile.name && activeFile.name !== 'welcome') {
+          targetFile = activeFile.name
         }
       }
 
@@ -1264,10 +1312,9 @@ export default function AIAssistant() {
           targetFile,
           message.codeLanguage || active.lang
         )
-        useStore.getState().setActiveEditorTab(appliedTarget || targetFile)
         addChatMessage({
           role: 'assistant',
-          content: `⚡ **Fix Applied to Code Editor!**\n\nSuccessfully updated \`${appliedTarget || targetFile}\` in the code editor.`,
+          content: `⚡ **Fix Applied to Code Editor!**\n\nUpdated \`${appliedTarget || targetFile}\` in the code editor.`,
           fileAction: 'modified',
           targetFile: appliedTarget || targetFile,
         })

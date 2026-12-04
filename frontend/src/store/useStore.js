@@ -199,14 +199,14 @@ How can I help you build today?`,
     setCachedFile(filename, content, lang)
 
     set((s) => {
-      const tabExists = s.openTabs.some((t) => t.id === filename || t.name === filename)
-      const newTabs = tabExists
+      const existingTab = s.openTabs.find((t) => t.id === filename || t.name === filename)
+      const newTabs = existingTab
         ? s.openTabs
         : [...s.openTabs, { id: filename, name: filename, icon: '📄', closable: true }]
 
       return {
         openTabs: newTabs,
-        activeEditorTab: filename,
+        activeEditorTab: existingTab ? existingTab.id : filename,
         lastFileAction: { type: 'modified', filename, by, timestamp: Date.now() },
       }
     })

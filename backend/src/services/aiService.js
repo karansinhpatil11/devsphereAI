@@ -545,9 +545,14 @@ function parseGeminiOutput(raw) {
     // Prefer the longest non-empty code block (the full corrected source)
     const primary = blocks.reduce((best, cur) => (cur.body.length >= best.body.length ? cur : best), blocks[0])
     const lang = primary.tag === 'c++' ? 'cpp' : primary.tag || 'javascript'
-    const content = raw.replace(primary.full, '').trim()
+    let content = raw.replace(primary.full, '').trim()
+    // Strip trailing empty section headers / horizontal rules left behind after removing the code block
+    content = content
+      .replace(/(?:\n|\r\n|\s)*(?:---+|\*\*\*+)\s*(?:\n|\r\n|\s)*(?:#{1,6}\s*[^\n]*(?:code|fixed|corrected|solution|file)[^\n]*\s*)?$/i, '')
+      .replace(/(?:\n|\r\n|\s)*#{1,6}\s*[^\n]*(?:code|fixed|corrected|solution|file)[^\n]*\s*$/i, '')
+      .trim()
     return {
-      content: content || 'Here is the proposed code implementation:',
+      content: content || 'Here is the corrected code with the detected issues resolved:',
       code: primary.body,
       codeLanguage: lang,
       actions: ['Apply Code', 'Create PR'],
@@ -1016,15 +1021,13 @@ public class AppService {
         const diagBlock = preDiagnostics.length > 0
           ? `\nCompiler / Syntax Diagnostics Found:\n\`\`\`text\n${preDiagnostics.join('\n')}\n\`\`\`\n`
           : ''
-        instruction = `You are a Principal Debugging & Compiler Engineer for C, C++, Java, Python, and JavaScript.
-Analyze the ${activeLang.toUpperCase()} file "${targetFile}" below and fix EVERY error of ANY type:
-- Syntax errors (missing semicolons, colons, braces, brackets, parentheses, unclosed strings/comments, keyword typos)
-- Compilation errors (missing headers/#include, missing imports, type mismatches, undeclared identifiers, Java public class/filename rules, wrong signatures)
-- Runtime errors (null pointer/None dereference, division by zero, array out-of-bounds, scanf missing &, uninitialized variables, missing async, unhandled exceptions)
-- Logical errors (assignment = in conditionals, infinite loops, off-by-one, missing return values, NaN comparison)
+        instruction = `You are an expert AI coding assistant (like ChatGPT / Claude) inside an IDE.
+Analyze the ${activeLang.toUpperCase()} file "${targetFile}" from the user's code editor and fix ALL errors (syntax, missing keywords/statements, compiler errors, headers/imports, runtime bugs, and logic issues).
 ${diagBlock}
-First list each bug you identified and fixed concisely. Then provide the COMPLETE, fully runnable corrected ${activeLang} file inside ONE fenced markdown code block: \`\`\`${activeLang}\n// complete fixed code\n\`\`\`
-Do NOT omit any code or use placeholders.`
+Write your response clearly like ChatGPT or Claude:
+1. Briefly explain each error you found in "${targetFile}" (with the line/reason) and how you fixed it.
+2. Then output ONE complete, clean, runnable ${activeLang} code block inside \`\`\`${activeLang}\n...\n\`\`\` containing the entire corrected file (never omit lines or use placeholders like "// rest of code").
+Do NOT add a trailing header after the explanation before the code block.`
       } else if (action === 'generate_tests') {
         instruction = `You are a QA Architect. Generate a complete unit test suite for the ${activeLang} code below covering normal execution, null returns, and exception handling. Provide the COMPLETE test suite code inside markdown code fences: \`\`\`${activeLang}\n// test code\n\`\`\``
       } else if (action === 'refactor') {

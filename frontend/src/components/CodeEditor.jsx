@@ -73,6 +73,11 @@ export default function CodeEditor({ tabId }) {
       lang: resolvedLang,
       content: file.content,
     }
+    return () => {
+      if (window.__ideActiveCode?.fileKey === key) {
+        delete window.__ideActiveCode
+      }
+    }
   }, [tabId, activeRepoName])
 
   // Sync editor content on AI or external file update
