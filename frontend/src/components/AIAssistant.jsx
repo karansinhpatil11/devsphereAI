@@ -684,13 +684,15 @@ export default function AIAssistant() {
   const handleCodingAction = async (action, promptText = '') => {
     let activeFile = getActiveFileInfo()
     if (!activeFile.code || !activeFile.code.trim()) {
-      if (action === 'fix_bugs' || action === 'explain') {
+      if (action === 'fix_bugs' || action === 'explain' || action === 'generate_tests') {
         setActiveMode('chat')
         addChatMessage({
           role: 'assistant',
           content: action === 'explain'
             ? `Please open or write code in the **Code Editor** first (e.g. \`.c\`, \`.cpp\`, \`.java\`, \`.py\`, or \`.js\`), then click **Explain Code** so I can explain its logic and execution flow.`
-            : `Please open or write code in the **Code Editor** first (e.g. \`.c\`, \`.cpp\`, \`.java\`, \`.py\`, or \`.js\`), then click **Fix Bugs** so I can analyze it and suggest the fixed code.`,
+            : action === 'generate_tests'
+              ? `Please open or write code in the **Code Editor** first (e.g. \`.c\`, \`.cpp\`, \`.java\`, \`.py\`, or \`.js\`), then click **Generate Tests** so I can generate a tailored unit test suite.`
+              : `Please open or write code in the **Code Editor** first (e.g. \`.c\`, \`.cpp\`, \`.java\`, \`.py\`, or \`.js\`), then click **Fix Bugs** so I can analyze it and suggest the fixed code.`,
         })
         return
       }
@@ -1270,6 +1272,13 @@ export default function AIAssistant() {
 
       // 6. UNIT TEST GENERATION TASK
       if (taskIntent.type === 'test_generate') {
+        if (!activeFile.code || !activeFile.code.trim()) {
+          addChatMessage({
+            role: 'assistant',
+            content: 'Please open or write code in the **Code Editor** first (e.g. `.c`, `.cpp`, `.java`, `.py`, or `.js`), then ask me to generate unit tests for it.',
+          })
+          return
+        }
         const testRes = await codingAssist({
           action: 'generate_tests',
           code: activeFile.code,
@@ -1310,6 +1319,13 @@ export default function AIAssistant() {
 
       // 7a. BUG SCAN TASK (ONLY describes errors and gives score - NO fix option)
       if (taskIntent.type === 'bug_scan') {
+        if (!activeFile.code || !activeFile.code.trim()) {
+          addChatMessage({
+            role: 'assistant',
+            content: 'Please open or write code in the **Code Editor** first (e.g. `.c`, `.cpp`, `.java`, `.py`, or `.js`), then ask me to scan it for bugs.',
+          })
+          return
+        }
         const scanRes = await smartBugScan({
           code: activeFile.code,
           language: activeFile.lang,
@@ -1336,7 +1352,7 @@ export default function AIAssistant() {
         addChatMessage({
           role: 'assistant',
           thought: `Audited ${activeFile.name} with Bug Scanner. Identified errors and calculated code health score: ${scanData.healthScore}/100.`,
-          content: `🛡️ **Bug Scan Report: \`${activeFile.name}\`** (Health Score: **${scanData.healthScore} / 100**)\n\n${scanData.summary || 'Code analysis complete.'}${issueList}\n\n💡 *Note: The Bug Scan option only describes errors and scores code. To automatically fix these issues, use the **Fix Bug** option.*`,
+          content: `🛡️ **Bug Scan Report: \`${activeFile.name}\`** (Health Score: **${scanData.healthScore} / 100**)\n\n${scanData.summary || 'Code analysis complete.'}${issueList}\n\n💡 *Ask **fix bug** in Chat or click **Fix Bugs** in the **Coding** tab to apply a verified fix.*`,
           targetFile: activeFile.name,
         })
         return
@@ -1569,7 +1585,7 @@ export default function AIAssistant() {
     <div className="flex flex-col h-full bg-ide-panel border-l border-ide-border" style={{ width: '330px', minWidth: '330px' }}>
       {/* Save-as-New-File Modal */}
       {showSaveModal && (
-        <div className="absolute inset-0 z-50 bg-black/50 flex items-center justify-center p-3">
+        <div className="fixed inset-0 z-50 bg-black/50 flex items-center justify-center p-3">
           <form onSubmit={handleSaveNewFile} className="bg-ide-panel border border-ide-border rounded-xl p-4 w-72 space-y-3 shadow-2xl">
             <h4 className="text-xs font-bold text-ide-text-bright flex items-center gap-1.5">
               <FilePlus2 size={13} className="text-ide-green" /> Save as New File
@@ -1603,7 +1619,7 @@ export default function AIAssistant() {
 
       {/* GitHub: Create PR Modal */}
       {showCreatePRModal && (
-        <div className="absolute inset-0 z-50 bg-black/60 flex items-center justify-center p-3">
+        <div className="fixed inset-0 z-50 bg-black/60 flex items-center justify-center p-3">
           <form onSubmit={handleSubmitPR} className="bg-ide-panel border border-ide-border rounded-xl p-4 w-80 space-y-3 shadow-2xl text-xs">
             <div className="flex items-center justify-between border-b border-ide-border pb-2">
               <h4 className="font-bold text-ide-text-bright flex items-center gap-1.5 text-xs">

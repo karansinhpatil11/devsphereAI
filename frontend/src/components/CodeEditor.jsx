@@ -33,12 +33,16 @@ export default function CodeEditor({ tabId }) {
   const [scanResult, setScanResult] = useState(null)
   const textareaRef = useRef(null)
   const highlightRef = useRef(null)
+  const lineNumbersRef = useRef(null)
   const runCodeRef = useRef(null)
 
   const handleScroll = (e) => {
     if (highlightRef.current) {
       highlightRef.current.scrollTop = e.target.scrollTop
       highlightRef.current.scrollLeft = e.target.scrollLeft
+    }
+    if (lineNumbersRef.current) {
+      lineNumbersRef.current.scrollTop = e.target.scrollTop
     }
   }
 
@@ -454,7 +458,10 @@ export default function CodeEditor({ tabId }) {
           ) : (
             <>
               {/* Line numbers column */}
-              <div className="w-12 py-3 bg-ide-sidebar select-none border-r border-ide-border/50 text-right pr-3 text-ide-text/30 font-mono overflow-hidden shrink-0">
+              <div
+                ref={lineNumbersRef}
+                className="w-12 py-3 bg-ide-sidebar select-none border-r border-ide-border/50 text-right pr-3 text-ide-text/30 font-mono overflow-hidden shrink-0"
+              >
                 {lines.map((_, idx) => (
                   <div key={idx} className="leading-6 h-6">
                     {idx + 1}
