@@ -70,6 +70,42 @@ function runExec(cmd, args, options = {}) {
   })
 }
 
+export function summarizeCompilerDiagnostic(diagText = '') {
+  if (!diagText) return ''
+  const rawLines = String(diagText).split(/\r?\n/)
+  const kept = []
+  let skippingNotes = false
+
+  for (const line of rawLines) {
+    const trimmed = line.trim()
+    if (!trimmed) continue
+    if (/^(?:In file included from|from\s+\/|candidate:|no known conversion|note:|template argument deduction)/i.test(trimmed)) {
+      skippingNotes = true
+      continue
+    }
+    if (/(?:\.c|\.cpp|\.java|\.py|\.js):\d+(?::\d+)?:\s*note:/i.test(trimmed)) {
+      skippingNotes = true
+      continue
+    }
+    if (/(?:\.c|\.cpp|\.java|\.py|\.js):\d+(?::\d+)?:\s*(?:fatal\s+)?error:|^(?:SyntaxError|NameError|IndentationError|TypeError|ReferenceError|error:)/i.test(trimmed)) {
+      skippingNotes = false
+      kept.push(line)
+      continue
+    }
+    if (!skippingNotes && /^\s*(?:\d+\s*\||[\^~]+)/.test(line)) {
+      kept.push(line)
+      continue
+    }
+    if (!skippingNotes && kept.length < 8) {
+      kept.push(line)
+    }
+  }
+
+  const out = kept.slice(0, 12).join('\n').trim()
+  if (out) return out
+  return rawLines.slice(0, 10).join('\n').trim()
+}
+
 async function runJudge0CompileCheck(lang, code) {
   const judge0Map = {
     javascript: 63,
@@ -100,7 +136,29 @@ async function runJudge0CompileCheck(lang, code) {
       output: errOut,
     }
   } catch {
-    return null
+    // Secondary fallback to Wandbox for C / C++ / Python when Judge0 times out
+    const wandboxMap = {
+      cpp: { compiler: 'gcc-head', raw: '-std=c++17\n-Werror=float-conversion' },
+      c: { compiler: 'gcc-head-c', raw: '-Werror=float-conversion' },
+      python: { compiler: 'cpython-3.11.0' },
+    }
+    const target = wandboxMap[lang]
+    if (!target) return null
+    try {
+      const wbPayload = { compiler: target.compiler, code, stdin: '' }
+      if (target.raw) wbPayload['compiler-option-raw'] = target.raw
+      const wbRes = await axios.post('https://wandbox.org/api/compile.json', wbPayload, { timeout: 5500 })
+      const wbData = wbRes.data || {}
+      const exitCode = parseInt(wbData.status, 10)
+      const errOut = (wbData.compiler_error || wbData.program_error || '').trim()
+      return {
+        compilerChecked: true,
+        compilerOk: (Number.isNaN(exitCode) ? 0 : exitCode) === 0 && !/error:/i.test(errOut),
+        output: errOut,
+      }
+    } catch {
+      return null
+    }
   }
 }
 
@@ -535,6 +593,305 @@ function applyDiagnosticGuidedFixes(fixedCode, lang, diagText, explanationPoints
  * Comprehensive deterministic multi-language bug fixer for offline / fallback use.
  * Handles C, C++, Java, Python, and JavaScript syntax, missing method names, headers, typos, and runtime bugs.
  */
+function scanAndFixCppStreams(code = '', explanationPoints = null) {
+  const detectedIssues = []
+  const lines = String(code || '').split('\n')
+  let inBlockComment = false
+
+  const isIdentStart = (ch) => /[a-zA-Z_]/.test(ch || '')
+  const isIdentChar = (ch) => /[a-zA-Z0-9_]/.test(ch || '')
+  const isDigit = (ch) => /[0-9]/.test(ch || '')
+
+  const processStreamLine = (line, lineNum) => {
+    const stmtMatch = line.match(/^(\s*)(?:(std)\s*::\s*)?(cout|cerr|clog|wcout|wcerr|cin|wcin)\b(.*)$/)
+    if (!stmtMatch) return line
+
+    const indent = stmtMatch[1]
+    const stdPrefix = stmtMatch[2] ? `${stmtMatch[2]}::` : ''
+    const streamName = stmtMatch[3]
+    const rest = stmtMatch[4]
+    const trimmedRest = rest.trimStart()
+
+    // Ignore member method calls like cout.precision(2) or cin.getline(...)
+    if (trimmedRest.startsWith('.')) return line
+    // Ignore bare stream identifier with only semicolon or empty
+    if (!trimmedRest || trimmedRest.startsWith(';')) return line
+
+    const isInput = streamName === 'cin' || streamName === 'wcin'
+    const targetOp = isInput ? '>>' : '<<'
+    const altStreamLabel = isInput ? 'extraction' : 'insertion'
+
+    let out = `${indent}${stdPrefix}${streamName}`
+    let i = 0
+    // states: 'expectOpOrOperandAfterHead' | 'afterOp' | 'afterOperand' | 'afterMember' | 'afterBinaryOp'
+    let state = 'expectOpOrOperandAfterHead'
+    let prevOperandKind = '' // 'ident' | 'literal' | 'group'
+    let parenDepth = 0
+    let bracketDepth = 0
+    let lineIssues = []
+
+    const pushIssue = (title, whyItExists, suggestedFix) => {
+      lineIssues.push({ line: lineNum, title, whyItExists, suggestedFix })
+    }
+
+    while (i < rest.length) {
+      const ch = rest[i]
+      const next = rest[i + 1] || ''
+
+      // Preserve leading whitespace before evaluating token
+      if (/\s/.test(ch)) {
+        let ws = ''
+        while (i < rest.length && /\s/.test(rest[i])) ws += rest[i++]
+        out += ws
+        continue
+      }
+
+      // Preserve trailing line comments verbatim
+      if (ch === '/' && next === '/') {
+        out += rest.slice(i)
+        break
+      }
+
+      // Preserve string / char literals verbatim
+      if (ch === '"' || ch === "'") {
+        const quote = ch
+        let lit = rest[i++]
+        let escaped = false
+        while (i < rest.length) {
+          const c = rest[i++]
+          lit += c
+          if (escaped) {
+            escaped = false
+            continue
+          }
+          if (c === '\\') {
+            escaped = true
+            continue
+          }
+          if (c === quote) break
+        }
+        if (parenDepth === 0 && bracketDepth === 0) {
+          if (state === 'expectOpOrOperandAfterHead' || state === 'afterOperand') {
+            out = out.replace(/[ \t]*$/, '') + ` ${targetOp} `
+            pushIssue(
+              `Missing \`${targetOp}\` Operator on \`${stdPrefix}${streamName}\` (Line ${lineNum})`,
+              `Line ${lineNum} omits the stream ${altStreamLabel} operator \`${targetOp}\` before ${lit.slice(0, 24)}.`,
+              `Insert \`${targetOp}\` before ${lit.slice(0, 24)}.`
+            )
+          }
+          state = 'afterOperand'
+          prevOperandKind = 'literal'
+        }
+        out += lit
+        continue
+      }
+
+      if (ch === '(') {
+        if (parenDepth === 0 && bracketDepth === 0) {
+          if (state === 'expectOpOrOperandAfterHead' || (state === 'afterOperand' && prevOperandKind === 'literal')) {
+            out = out.replace(/[ \t]*$/, '') + ` ${targetOp} `
+            pushIssue(
+              `Missing \`${targetOp}\` Operator on \`${stdPrefix}${streamName}\` (Line ${lineNum})`,
+              `Line ${lineNum} omits the stream ${altStreamLabel} operator \`${targetOp}\` before parenthesized expression.`,
+              `Insert \`${targetOp}\` before \`(...)\`.`
+            )
+          }
+        }
+        parenDepth++
+        out += ch
+        i++
+        continue
+      }
+      if (ch === ')') {
+        if (parenDepth > 0) parenDepth--
+        if (parenDepth === 0 && bracketDepth === 0) {
+          state = 'afterOperand'
+          prevOperandKind = 'group'
+        }
+        out += ch
+        i++
+        continue
+      }
+      if (ch === '[') {
+        bracketDepth++
+        out += ch
+        i++
+        continue
+      }
+      if (ch === ']') {
+        if (bracketDepth > 0) bracketDepth--
+        if (parenDepth === 0 && bracketDepth === 0) {
+          state = 'afterOperand'
+          prevOperandKind = 'group'
+        }
+        out += ch
+        i++
+        continue
+      }
+
+      // Inside (...) or [...], copy verbatim without rewriting comparison operators
+      if (parenDepth > 0 || bracketDepth > 0) {
+        out += ch
+        i++
+        continue
+      }
+
+      // End of statement semicolon
+      if (ch === ';') {
+        out += rest.slice(i)
+        break
+      }
+
+      // Stream / relational operators at top level
+      if (ch === '<' || ch === '>') {
+        const two = ch + next
+        if (two === '<=' || two === '>=') {
+          out += two
+          state = 'afterBinaryOp'
+          i += 2
+          continue
+        }
+        if (two === targetOp) {
+          out += two
+          state = 'afterOp'
+          i += 2
+          continue
+        }
+        if (two === '<<' || two === '>>') {
+          out += targetOp
+          pushIssue(
+            `Wrong Stream Operator \`${two}\` on \`${stdPrefix}${streamName}\` (Line ${lineNum})`,
+            `Used \`${two}\` instead of stream ${altStreamLabel} operator \`${targetOp}\` on \`${stdPrefix}${streamName}\`.`,
+            `Replace \`${two}\` with \`${targetOp}\`.`
+          )
+          state = 'afterOp'
+          i += 2
+          continue
+        }
+        // Single '<' on cout/cerr or single '>' on cin (e.g. `cout << num < endl;` or `cout < x;`)
+        if ((!isInput && ch === '<') || (isInput && ch === '>')) {
+          out += targetOp
+          pushIssue(
+            `Incomplete Stream Operator \`${ch}\` on \`${stdPrefix}${streamName}\` (Line ${lineNum})`,
+            `Line ${lineNum} uses a single \`${ch}\` instead of \`${targetOp}\`, causing a C++ \`operator${ch}\` compilation error.`,
+            `Replace \`${ch}\` with \`${targetOp}\`.`
+          )
+          state = 'afterOp'
+          i += 1
+          continue
+        }
+      }
+
+      // Multi-char member / compound operators
+      if ((ch === ':' && next === ':') || (ch === '-' && next === '>')) {
+        out += ch + next
+        state = 'afterMember'
+        i += 2
+        continue
+      }
+      if ((ch === '&' && next === '&') || (ch === '|' && next === '|') || (ch === '=' && next === '=') || (ch === '!' && next === '=')) {
+        out += ch + next
+        state = 'afterBinaryOp'
+        i += 2
+        continue
+      }
+      if ((ch === '+' && next === '+') || (ch === '-' && next === '-')) {
+        out += ch + next
+        state = 'afterOperand'
+        prevOperandKind = 'group'
+        i += 2
+        continue
+      }
+      if (ch === '.') {
+        out += ch
+        state = 'afterMember'
+        i += 1
+        continue
+      }
+      if ('+-*/%&|^?:,='.includes(ch)) {
+        out += ch
+        if (ch !== ',') state = 'afterBinaryOp'
+        else state = 'afterOp'
+        i += 1
+        continue
+      }
+
+      // Identifier token
+      if (isIdentStart(ch)) {
+        let ident = ''
+        while (i < rest.length && isIdentChar(rest[i])) ident += rest[i++]
+        if (state === 'expectOpOrOperandAfterHead' || state === 'afterOperand') {
+          out = out.replace(/[ \t]*$/, '') + ` ${targetOp} `
+          pushIssue(
+            `Missing \`${targetOp}\` Operator on \`${stdPrefix}${streamName}\` (Line ${lineNum})`,
+            `Line ${lineNum} omits the stream ${altStreamLabel} operator \`${targetOp}\` before \`${ident}\`.`,
+            `Insert \`${targetOp}\` before \`${ident}\`.`
+          )
+        }
+        out += ident
+        state = 'afterOperand'
+        prevOperandKind = 'ident'
+        continue
+      }
+
+      // Numeric literal token
+      if (isDigit(ch)) {
+        let num = ''
+        while (i < rest.length && /[0-9a-fA-FxXoObBuUlL.]/.test(rest[i])) num += rest[i++]
+        if (state === 'expectOpOrOperandAfterHead' || state === 'afterOperand') {
+          out = out.replace(/[ \t]*$/, '') + ` ${targetOp} `
+          pushIssue(
+            `Missing \`${targetOp}\` Operator on \`${stdPrefix}${streamName}\` (Line ${lineNum})`,
+            `Line ${lineNum} omits the stream ${altStreamLabel} operator \`${targetOp}\` before \`${num}\`.`,
+            `Insert \`${targetOp}\` before \`${num}\`.`
+          )
+        }
+        out += num
+        state = 'afterOperand'
+        prevOperandKind = 'literal'
+        continue
+      }
+
+      out += ch
+      i++
+    }
+
+    if (lineIssues.length > 0) {
+      detectedIssues.push(...lineIssues)
+      if (Array.isArray(explanationPoints)) {
+        const summaryMsgs = [...new Set(lineIssues.map((iss) => iss.title))]
+        explanationPoints.push(
+          `**C++ Stream Operator Fix (Line ${lineNum})**: ${summaryMsgs.join('; ')} -> updated to \`${out.trim()}\`.`
+        )
+      }
+    }
+    return out
+  }
+
+  const fixedLines = lines.map((line, idx) => {
+    const trimmed = line.trim()
+    if (inBlockComment) {
+      if (trimmed.includes('*/')) inBlockComment = false
+      return line
+    }
+    if (trimmed.startsWith('/*')) {
+      if (!trimmed.includes('*/')) inBlockComment = true
+      return line
+    }
+    if (!trimmed || trimmed.startsWith('//') || trimmed.startsWith('#')) return line
+    return processStreamLine(line, idx + 1)
+  })
+
+  return {
+    code: fixedLines.join('\n'),
+    issues: detectedIssues,
+  }
+}
+
+export function detectCppStreamIssues(code = '') {
+  return scanAndFixCppStreams(code, null).issues
+}
+
 export function applyComprehensiveLocalFixes(code = '', language = '', targetFile = '', diagnostics = []) {
   const lang = normalizeSupportedLanguage(language, targetFile)
   let fixedCode = code || ''
@@ -676,10 +1033,7 @@ export function applyComprehensiveLocalFixes(code = '', language = '', targetFil
       [/\b(?:retrun|retun|reutrn)\b/g, 'return', 'Corrected misspelled `return` keyword.'],
       [/^(\s*)#\s*(?:inlcude|includ|incldue)\b/gm, '$1#include', 'Corrected `#include` directive typo.'],
       [/^(\s*)#include\s+(iostream|vector|string|algorithm|cmath|map|set)\b/gm, '$1#include <$2>', 'Added missing `<...>` brackets around C++ header include.'],
-      [/\b(?:std::)?cout\s*>>/g, (m) => m.replace('>>', '<<'), 'Fixed reversed stream insertion operator (`cout >>` -> `cout <<`).'],
-      [/\b(?:std::)?cin\s*<</g, (m) => m.replace('<<', '>>'), 'Fixed reversed stream extraction operator (`cin <<` -> `cin >>`).'],
       [/\bstd::\s*\(/g, 'std::cout << (', 'Restored missing `cout <<` identifier after `std::`.'],
-      [/\b(std::cout|cout)\s*\(/g, '$1 << (', 'Inserted missing `<<` stream insertion operator after `cout`.'],
       [/\bvoid\s+main\s*\(/gi, 'int main(', 'Standardized `void main()` to ISO C++ `int main()`.'],
       [/^(\s*)main\s*\(/gm, '$1int main(', 'Restored missing `int` return type on `main()`.'],
       [/^(\s*)\(([a-zA-Z_][^()\n]*(?:==|!=|<=|>=|<|>|&&|\|\|)[^()\n]*)\)\s*\{/gm, '$1if ($2) {', 'Restored missing `if` keyword before condition block.'],
@@ -690,6 +1044,10 @@ export function applyComprehensiveLocalFixes(code = '', language = '', targetFil
         explanationPoints.push(`**Syntax / Operator Fix**: ${msg}`)
       }
     }
+
+    // Fix missing/broken << and >> stream operators on cout/cerr/cin (e.g. `cout x`, `cout << num < endl;`, `cout "Hi" endl;`)
+    const streamFix = scanAndFixCppStreams(fixedCode, explanationPoints)
+    fixedCode = streamFix.code
 
     if (/'([^'\\\n]{2,})'/.test(fixedCode)) {
       fixedCode = fixedCode.replace(/'([^'\\\n]{2,})'/g, '"$1"')
@@ -757,7 +1115,7 @@ export function applyComprehensiveLocalFixes(code = '', language = '', targetFil
         !trimmed.endsWith('\\') &&
         !/^(if|else|for|while|switch|case|default|do|class|struct|public|private|protected)\b/.test(trimmed) &&
         !/^\s*(?:static\s+|const\s+|inline\s+|virtual\s+)*(?:int|void|char|float|double|long|short|bool|auto|string)\s+[a-zA-Z_]\w*\s*\([^;]*$/.test(cur) &&
-        (/^(?:cout|std::cout|cin|std::cin)\s*[<>]/.test(trimmed) ||
+        (/^(?:(?:std::)?(?:cout|cerr|clog|cin|wcout|wcerr|wcin))(?:\s|[<>])/.test(trimmed) ||
           /^(?:return|break|continue|using\s+namespace)\b/.test(trimmed) ||
           /^[a-zA-Z_]\w*(?:\[[^\]]+\])?\s*(?:[+\-*/]?=|\+\+|--)/.test(trimmed) ||
           /^(?:int|float|double|char|long|short|bool|string|std::string|std::vector|auto|vector|map|set)\b/.test(trimmed) ||
@@ -1213,7 +1571,8 @@ export function applyComprehensiveLocalFixes(code = '', language = '', targetFil
   fixedCode = repairStaticIdentifierTypos(fixedCode, lang, explanationPoints)
 
   if (diagText && explanationPoints.length === 0) {
-    explanationPoints.push(`**Compiler Diagnostics Audited**:\n\`\`\`text\n${diagText}\n\`\`\``)
+    const conciseDiag = summarizeCompilerDiagnostic(diagText)
+    explanationPoints.push(`**Compiler Diagnostics Audited**:\n\`\`\`text\n${conciseDiag}\n\`\`\``)
   }
 
   if (explanationPoints.length === 0) {

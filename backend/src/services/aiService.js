@@ -13,6 +13,8 @@ import {
   getDefaultFilename,
   runSyntaxAndCompilerCheck,
   applyComprehensiveLocalFixes,
+  detectCppStreamIssues,
+  summarizeCompilerDiagnostic,
 } from './bugFixerService.js'
 
 dotenv.config()
@@ -1156,12 +1158,13 @@ public class AppService {
   let preDiagnostics = []
   if (action === 'fix_bugs') {
     if (compilerError && typeof compilerError === 'string' && compilerError.trim()) {
-      preDiagnostics.push(compilerError.trim())
+      preDiagnostics.push(summarizeCompilerDiagnostic(compilerError.trim()))
     }
     const preCheck = await runSyntaxAndCompilerCheck(activeCode, activeLang, targetFile)
     if (preCheck.diagnostics?.length) {
       for (const d of preCheck.diagnostics) {
-        if (!preDiagnostics.includes(d)) preDiagnostics.push(d)
+        const cleanDiag = summarizeCompilerDiagnostic(d)
+        if (cleanDiag && !preDiagnostics.includes(cleanDiag)) preDiagnostics.push(cleanDiag)
       }
     }
   }
@@ -1553,16 +1556,16 @@ Return strict JSON array only:
  * Scans code, detects security issues, finds performance problems, suggests fixes, and explains why issues exist
  */
 export async function smartBugScan({ code, language = 'java', filename = 'AppService.java', model, user = 'DevUser', temperature }) {
-  const prompt = `You are a Senior Security & Performance Code Auditor.
+  const prompt = `You are a Senior Security, Compiler & Performance Code Auditor.
 Analyze the following ${language} code from file "${filename}":
 \`\`\`${language}
 ${code}
 \`\`\`
 
 Perform an in-depth audit covering:
-1. Security Vulnerabilities (OWASP Top 10, CWE, injection, unhandled NullPointerException, unchecked inputs, credential exposure)
-2. Performance Bottlenecks (unnecessary allocations, blocking I/O, N+1 queries, unindexed queries, CPU hotspots)
-3. Code Smells & Reliability risks
+1. Syntax, Compiler & Operator Errors (missing \`<<\`/\`>>\` on \`cout\`/\`cin\`, incomplete \`<\` stream operators, missing semicolons, missing headers/imports, mismatched braces, type mismatches)
+2. Security Vulnerabilities (OWASP Top 10, CWE, injection, unhandled NullPointerException, unchecked inputs, credential exposure)
+3. Performance Bottlenecks & Code Smells (unnecessary allocations, blocking I/O, N+1 queries, reliability risks)
 
 Return your assessment in strict JSON format:
 {
@@ -1591,6 +1594,9 @@ Return your assessment in strict JSON format:
 }
 `
 
+  const normLangCheck = normalizeSupportedLanguage(language, filename)
+  const cppStaticStreamIssues = normLangCheck === 'cpp' ? detectCppStreamIssues(code) : []
+
   try {
     const rawResult = await chatWithAI(prompt, [], model, user, temperature)
     // Attempt parsing direct or nested JSON
@@ -1601,6 +1607,21 @@ Return your assessment in strict JSON format:
     } catch { }
 
     if (auditData && auditData.securityIssues) {
+      if (cppStaticStreamIssues.length > 0) {
+        for (const iss of cppStaticStreamIssues) {
+          const alreadyListed = auditData.securityIssues.some((s) => Number(s.line) === Number(iss.line))
+          if (!alreadyListed) {
+            auditData.securityIssues.unshift({
+              severity: 'critical',
+              line: iss.line,
+              title: iss.title,
+              whyItExists: iss.whyItExists,
+              suggestedFix: iss.suggestedFix,
+            })
+          }
+        }
+        auditData.healthScore = Math.min(Number(auditData.healthScore || 95), Math.max(45, 90 - auditData.securityIssues.length * 12))
+      }
       if (!auditData.fixedCode) {
         const fixed = generateLocalCodingResult('fix_bugs', code, language, filename, 'Bug Fixes')
         auditData.fixedCode = fixed.code
@@ -1754,6 +1775,16 @@ Return your assessment in strict JSON format:
         })
       }
     } else if (isCpp) {
+      for (const iss of cppStaticStreamIssues) {
+        securityIssues.push({
+          severity: 'critical',
+          line: iss.line,
+          title: iss.title,
+          whyItExists: iss.whyItExists,
+          suggestedFix: iss.suggestedFix,
+        })
+      }
+
       const cppLines = code.split('\n')
       cppLines.forEach((line, idx) => {
         const trimmed = line.trim()
@@ -1771,7 +1802,7 @@ Return your assessment in strict JSON format:
           !trimmed.startsWith('for') &&
           !trimmed.startsWith('while') &&
           !/^\s*(int|void|char|float|double|long|short|bool|auto)\s+[a-zA-Z_]\w*\s*\(/.test(line) &&
-          (/^(cout|cin)\s*[<>]|^return\b/.test(trimmed) ||
+          (/^(?:(?:std::)?(?:cout|cerr|clog|cin|wcout|wcerr|wcin))(?:\s|[<>])|^return\b/.test(trimmed) ||
             /^[a-zA-Z_]\w*\s*=[^=]/.test(trimmed) ||
             /^(int|float|double|char|long|short|bool|string|auto|vector|map|set)\s*[<a-zA-Z_]/.test(trimmed))
         ) {
