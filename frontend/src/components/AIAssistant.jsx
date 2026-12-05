@@ -269,23 +269,85 @@ function detectTaskIntent(prompt, activeFile = null) {
 
   // 2. Real Git Commit & Push Intent
   if (
-    /\b(?:commit|push)\s+(?:the\s+)?(?:changes|code|files|workspace|repo)?\b/i.test(lower) ||
+    /\b(?:commit|push)\s+(?:the\s+|my\s+|active\s+|all\s+|current\s+)?(?:changes|code|files?|workspace|repo|project)?\b/i.test(lower) ||
     /^(?:git\s+commit|git\s+push|commit|push)$/i.test(lower) ||
-    /\bcommit\s+and\s+push\b/i.test(lower) ||
+    /\bcommit\s+(?:and|&)\s+push\b/i.test(lower) ||
     /\bpush\s+to\s+github\b/i.test(lower)
   ) {
-    let msgMatch = p.match(/(?:message|msg|m)\s+[:"']?([^"'\n]+)/i) || p.match(/["']([^"']+)["']/)
+    let msgMatch = p.match(/(?:message|msg|-m|m)\s+[:"']?([^"'\n]+)/i) || p.match(/["']([^"']+)["']/)
     const commitMsg = msgMatch ? msgMatch[1].trim() : `Update codebase via DevSphere AI Assistant`
     return { type: 'git_commit', message: commitMsg }
   }
 
-  // 3. Documentation generation
-  if (/\b(?:generate|create|write|make)\s+(?:a\s+)?(?:doc|docs|documentation|readme|api\s+docs?|install\s+guide|project\s+summary)\b/i.test(lower)) {
+  // 2b. GitHub Import Repo
+  const importMatch = p.match(/\b(?:import|clone|load)\s+(?:github\s+)?(?:repo|repository)\s+([^\s,;]+)/i)
+  if (importMatch && importMatch[1]) {
+    return { type: 'github_import', repoTarget: importMatch[1].trim() }
+  }
+
+  // 2c. GitHub View Commits
+  if (
+    /\b(?:view|show|list|get|fetch|see)\s+(?:recent\s+)?commits\b/i.test(lower) ||
+    /^(?:commits|git\s+log|commit\s+history)$/i.test(lower)
+  ) {
+    return { type: 'github_commits' }
+  }
+
+  // 2d. GitHub Repo Insights
+  if (
+    /\b(?:repo|repository|project)\s+(?:insights|stats|metrics|health|analytics)\b/i.test(lower) ||
+    /^(?:insights|repo\s+insights)$/i.test(lower)
+  ) {
+    return { type: 'github_insights' }
+  }
+
+  // 2e. GitHub AI Code Review
+  if (
+    /\b(?:ai\s+)?code\s+review\b/i.test(lower) ||
+    /\breview\s+(?:my\s+|the\s+|active\s+)?(?:code|pr|pull\s+request|changes|diff)\b/i.test(lower)
+  ) {
+    return { type: 'github_review' }
+  }
+
+  // 2f. GitHub Create Pull Request
+  if (/\b(?:create|open|make|generate|raise)\s+(?:a\s+|an\s+|new\s+)?(?:pr|pull\s+request)\b/i.test(lower)) {
+    return { type: 'github_create_pr' }
+  }
+
+  // 2g. Task Management (Plan / Create / List)
+  if (
+    /\b(?:plan|generate|auto-?plan)\s+(?:project\s+|sprint\s+)?tasks\b/i.test(lower) ||
+    /\bplan\s+(?:my\s+|the\s+|this\s+)?(?:project|sprint)\b/i.test(lower)
+  ) {
+    let phase = 'full_lifecycle'
+    if (/\brequirement|srs|planning\b/i.test(lower)) phase = 'requirements'
+    else if (/\barchitecture|design\b/i.test(lower)) phase = 'architecture'
+    else if (/\bimplement|coding|build\b/i.test(lower)) phase = 'implementation'
+    else if (/\btest|qa|security\b/i.test(lower)) phase = 'testing'
+    else if (/\bdeploy|ci\/cd|devops\b/i.test(lower)) phase = 'deployment'
+    else if (/\bmaintenance|monitor|scal/i.test(lower)) phase = 'maintenance'
+    return { type: 'task_plan', phase }
+  }
+  const createTaskMatch = p.match(/^(?:create|add|new)\s+(?:a\s+)?task[:\s-]+(.+)$/i)
+  if (createTaskMatch && createTaskMatch[1]) {
+    return { type: 'task_create', title: createTaskMatch[1].trim() }
+  }
+  if (/^(?:list|show|view|get)\s+(?:my\s+|all\s+)?tasks$/i.test(lower)) {
+    return { type: 'task_list' }
+  }
+
+  // 3. Documentation generation (Full SDLC doc types)
+  if (/\b(?:generate|create|write|make)\s+(?:a\s+|an\s+)?(?:doc|docs|documentation|readme|srs|requirements(?:\s+doc)?|architecture(?:\s+doc)?|test\s+plan|deployment(?:\s+guide)?|runbook|api\s+docs?|install(?:ation)?\s+guide|project\s+summary)\b/i.test(lower)) {
     let docType = 'readme'
-    if (lower.includes('api')) docType = 'api_docs'
-    else if (lower.includes('install')) docType = 'installation'
-    else if (lower.includes('summary')) docType = 'summary'
-    return { type: 'doc_generate', docType }
+    let phase = 'full_lifecycle'
+    if (/\bsrs|requirement/i.test(lower)) { docType = 'srs_requirements'; phase = 'requirements' }
+    else if (/\barchitecture|system\s+design/i.test(lower)) { docType = 'architecture_design'; phase = 'architecture' }
+    else if (/\btest\s*plan|qa/i.test(lower)) { docType = 'test_plan'; phase = 'testing' }
+    else if (/\bdeploy|runbook/i.test(lower)) { docType = 'deployment_guide'; phase = 'deployment' }
+    else if (lower.includes('api')) { docType = 'api_docs'; phase = 'implementation' }
+    else if (lower.includes('install')) { docType = 'installation'; phase = 'deployment' }
+    else if (lower.includes('summary')) { docType = 'summary'; phase = 'full_lifecycle' }
+    return { type: 'doc_generate', docType, phase }
   }
 
   // 4. Unit Test Generation
@@ -569,11 +631,13 @@ export default function AIAssistant() {
       }
     }
 
-    const defaultFile = fileCache['Main.java'] || fileCache['AppService.java'] || fileCache['Main.js'] || Object.values(fileCache)[0]
-    if (defaultFile) {
-      return { name: defaultFile.name, lang: defaultFile.lang || detectLanguage(defaultFile.name), code: defaultFile.content || '' }
+    const openTabs = useStore.getState().openTabs || []
+    const openFileTab = openTabs.find((t) => t?.id && t.id !== 'welcome')
+    if (openFileTab && fileCache[openFileTab.id]) {
+      const file = fileCache[openFileTab.id]
+      return { name: file.name, lang: file.lang || detectLanguage(file.name), code: file.content || '' }
     }
-    return { name: 'Main.java', lang: 'java', code: '' }
+    return { name: 'untitled', lang: 'javascript', code: '' }
   }
 
   // Apply fixed/modified code directly into the active Code Editor
@@ -1004,6 +1068,13 @@ export default function AIAssistant() {
     try {
       // 1. RUN / COMPILE CODE TASK
       if (taskIntent.type === 'run') {
+        if (!activeFile.code || !activeFile.code.trim()) {
+          addChatMessage({
+            role: 'assistant',
+            content: 'Please open or create a code file (`C`, `C++`, `Java`, `Python`, or `JavaScript`) in the Code Editor first, then ask me to run it.',
+          })
+          return
+        }
         const langToRun = activeFile.lang || 'python'
         const codeToRun = activeFile.code || ''
         const execRes = await compilerAPI.execute({
@@ -1028,22 +1099,154 @@ export default function AIAssistant() {
 
       // 2. REAL GIT COMMIT & PUSH TASK
       if (taskIntent.type === 'git_commit') {
+        const targetRepo = activeGitHubRepo || 'devsphereAI'
         const commitRes = await githubAPI.commitAndPush({
           message: taskIntent.message,
-          repo: 'devsphereAI',
+          repo: targetRepo,
         })
         const commitData = commitRes.data || {}
         addChatMessage({
           role: 'assistant',
-          thought: `Committed workspace files and pushed origin/main to GitHub repository karansinhpatil11/devsphereAI.`,
-          content: `🚀 **Changes Committed & Pushed to GitHub!**\n\n• **Repository**: [karansinhpatil11/${commitData.repo || 'devsphereAI'}](${commitData.repoUrl || 'https://github.com/karansinhpatil11/devsphereAI'})\n• **Commit**: [\`${commitData.commitHash || 'HEAD'}\`](${commitData.url || '#'})\n• **Author**: **@${commitData.author || 'karansinhpatil11'}**\n• **Branch**: \`main\`\n• **Message**: "${taskIntent.message}"\n\n\`\`\`text\n${commitData.details || 'Pushed cleanly to origin/main'}\n\`\`\``,
+          mcpToolUsed: 'GitHub Action: git_commit_push',
+          thought: `Committed workspace changes and pushed to repository ${commitData.repo || targetRepo}.`,
+          content: `🚀 **Changes Committed & Pushed!**\n\n• **Repository**: \`${commitData.author || 'workspace'}/${commitData.repo || targetRepo}\`\n• **Commit**: \`${commitData.commitHash || 'HEAD'}\`\n• **Branch**: \`main\`\n• **Message**: "${taskIntent.message}"\n\n\`\`\`text\n${commitData.details || 'Committed cleanly'}\n\`\`\``,
+        })
+        return
+      }
+
+      // 2b. GITHUB IMPORT REPO
+      if (taskIntent.type === 'github_import') {
+        const rawTarget = taskIntent.repoTarget
+        const isUrl = /^https?:\/\//i.test(rawTarget) || rawTarget.includes('github.com')
+        const res = await githubAPI.importRepo(isUrl ? { url: rawTarget } : { name: rawTarget })
+        const imported = res.data || {}
+        const repoName = imported.name || rawTarget.split('/').pop()?.replace(/\.git$/, '') || 'imported-repo'
+        const repoOwner = imported.full_name?.includes('/') ? imported.full_name.split('/')[0] : ''
+        setImportedRepos((prev) => [imported, ...prev.filter((r) => r.name !== repoName)])
+        setActiveGitHubRepo(repoName)
+        setActiveGitHubOwner(repoOwner)
+        setCommitsList(null)
+        fetchInsights(repoName, repoOwner)
+        addChatMessage({
+          role: 'assistant',
+          mcpToolUsed: 'GitHub MCP Server: import_repo',
+          thought: `Imported repository ${imported.full_name || repoName} into workspace.`,
+          content: `✅ **Repository Imported: \`${imported.full_name || repoName}\`**\n\n• **Default Branch**: \`${imported.default_branch || 'main'}\`\n• **Language**: ${imported.language || 'Multi-Language'}\n• **Status**: Active repository switched to \`${repoName}\`.`,
+        })
+        return
+      }
+
+      // 2c. GITHUB VIEW COMMITS
+      if (taskIntent.type === 'github_commits') {
+        const res = await githubAPI.getCommits(
+          activeGitHubRepo || 'devsphereAI',
+          repoInsights?.stats?.defaultBranch || 'main',
+          activeGitHubOwner || undefined
+        )
+        const list = Array.isArray(res.data) ? res.data : []
+        setCommitsList(list)
+        const formatted = list.slice(0, 6).map((c) => `• \`${c.sha}\` **${c.author}** — ${c.message}`).join('\n')
+        addChatMessage({
+          role: 'assistant',
+          mcpToolUsed: 'GitHub MCP Server: github_get_commits',
+          thought: `Fetched recent commits for ${activeGitHubRepo || 'devsphereAI'}.`,
+          content: `📜 **Recent Commits (\`${activeGitHubRepo || 'devsphereAI'}\`)**\n\n${formatted || 'No commits found.'}`,
+        })
+        return
+      }
+
+      // 2d. GITHUB REPO INSIGHTS
+      if (taskIntent.type === 'github_insights') {
+        const res = await githubAPI.getInsights(activeGitHubRepo || 'devsphereAI', activeGitHubOwner || undefined)
+        const ins = res.data || {}
+        setRepoInsights(ins)
+        addChatMessage({
+          role: 'assistant',
+          mcpToolUsed: 'GitHub MCP Server: github_repo_insights',
+          thought: `Loaded repository health & insights for ${ins.fullName || activeGitHubRepo}.`,
+          content: `📊 **Repository Insights: \`${ins.fullName || activeGitHubRepo}\`**\n\n• **Health Score**: **${ins.healthScore ?? 92}%**\n• **Commits**: ${ins.stats?.commitsCount ?? 0}\n• **Open PRs**: ${ins.stats?.pullRequests?.open ?? 0}\n• **Open Issues**: ${ins.stats?.issues?.open ?? 0}\n• **Code Quality**: ${ins.codeQuality?.maintainabilityIndex || '92/100'}\n• **Security**: ${ins.codeQuality?.securityStatus || 'Passing'}`,
+        })
+        return
+      }
+
+      // 2e. GITHUB AI CODE REVIEW
+      if (taskIntent.type === 'github_review') {
+        const diff = (currentPR.diffOld || currentPR.diffNew)
+          ? `${currentPR.diffOld}\n---\n${currentPR.diffNew}`
+          : `File: ${activeFile.name} (${activeFile.lang})\n${activeFile.code || ''}`
+        const res = await reviewCodePR({
+          diff,
+          prTitle: `Code Review (${activeGitHubRepo}): ${activeFile.name}`,
+          model: localModel,
+          temperature: aiTemperature,
+        })
+        addChatMessage({
+          role: 'assistant',
+          mcpToolUsed: 'GitHub AI Code Review',
+          thought: res.data?.thought || `Reviewed ${activeFile.name} for ${activeGitHubRepo}.`,
+          content: `🔍 **AI Code Review (\`${activeFile.name}\`)**\n\n${res.data?.content || 'Review complete.'}`,
+        })
+        return
+      }
+
+      // 2f. GITHUB CREATE PULL REQUEST
+      if (taskIntent.type === 'github_create_pr') {
+        await handleOpenPRModalWithAI()
+        addChatMessage({
+          role: 'assistant',
+          mcpToolUsed: 'GitHub MCP Server: github_create_pr',
+          thought: `Prepared Pull Request draft for ${activeGitHubRepo} using ${activeFile.name}.`,
+          content: `🔀 **Create Pull Request Opened (\`${activeGitHubRepo || 'devsphereAI'}\`)**\n\nI synthesized a PR title and description from your active changes in \`${activeFile.name}\` and opened the **Create Pull Request** form so you can review and submit it.`,
+        })
+        return
+      }
+
+      // 2g. PROJECT TASK PLANNING / CREATION / LISTING
+      if (taskIntent.type === 'task_plan') {
+        const wsCtx = getWorkspaceProjectContext({ phase: taskIntent.phase || 'full_lifecycle', focus: message })
+        const res = await taskAPI.planTasks(wsCtx)
+        const created = res.data?.createdTasks || res.data?.tasks || []
+        window.dispatchEvent(new CustomEvent('tasks-updated'))
+        const listMd = created.map((t) => `• **[${(t.priority || 'medium').toUpperCase()}]** ${t.title}`).join('\n')
+        addChatMessage({
+          role: 'assistant',
+          mcpToolUsed: 'Task MCP Server: plan_tasks',
+          thought: `Planned ${created.length} lifecycle task(s) for ${res.data?.projectName || wsCtx.projectInfo.name}.`,
+          content: `✅ **Planned ${created.length} Tasks (${res.data?.phaseLabel || taskIntent.phase})**\n\n${listMd}\n\n_Added directly to your left **Tasks** tracker._`,
+        })
+        return
+      }
+
+      if (taskIntent.type === 'task_create') {
+        const created = await taskAPI.createTask({ title: taskIntent.title, priority: 'medium', status: 'todo' })
+        window.dispatchEvent(new CustomEvent('tasks-updated'))
+        addChatMessage({
+          role: 'assistant',
+          mcpToolUsed: 'Task MCP Server: task_create',
+          thought: `Created task "${taskIntent.title}" in Task Tracker.`,
+          content: `✅ **Task Created**: **${created.data?.title || taskIntent.title}**\n\n_Synced to your left **Tasks** sidebar._`,
+        })
+        return
+      }
+
+      if (taskIntent.type === 'task_list') {
+        const res = await taskAPI.getTasks()
+        const list = Array.isArray(res.data) ? res.data : []
+        const listMd = list.length > 0
+          ? list.map((t) => `• [${t.status === 'done' ? '✓' : ' '}] **${t.title}** (${t.priority})`).join('\n')
+          : 'No tasks yet. Say **"plan tasks"** or **"create task: <title>"** to add some!'
+        addChatMessage({
+          role: 'assistant',
+          mcpToolUsed: 'Task MCP Server: task_list',
+          thought: `Loaded ${list.length} task(s) from Task Tracker.`,
+          content: `📋 **Workspace Tasks (${list.length})**\n\n${listMd}`,
         })
         return
       }
 
       // 5. DOCUMENTATION GENERATION TASK
       if (taskIntent.type === 'doc_generate') {
-        const wsCtx = getWorkspaceProjectContext({ phase: 'full_lifecycle', focus: message })
+        const wsCtx = getWorkspaceProjectContext({ phase: taskIntent.phase || 'full_lifecycle', focus: message })
         const docRes = await generateDocs({
           ...wsCtx,
           docType: taskIntent.docType || 'readme',
@@ -1058,8 +1261,9 @@ export default function AIAssistant() {
         window.dispatchEvent(new CustomEvent('docs-updated'))
         addChatMessage({
           role: 'assistant',
+          mcpToolUsed: 'Docs MCP Server: doc_create',
           thought: `Synthesized ${taskIntent.docType} documentation with Gemini and persisted to Doc Store.`,
-          content: `✅ **Task Executed: Generated Documentation**\n\n• **Title**: "${docData.title}"\n• **Category**: \`${docData.category}\`\n• **Status**: Saved to Documentation Hub\n\n\`\`\`markdown\n${(docData.content || '').slice(0, 500)}...\n\`\`\``,
+          content: `✅ **Task Executed: Generated Documentation**\n\n• **Title**: "${docData.title}"\n• **Category**: \`${docData.category}\`\n• **Status**: Saved to left **Documentation** panel\n\n\`\`\`markdown\n${(docData.content || '').slice(0, 700)}${(docData.content || '').length > 700 ? '\n...' : ''}\n\`\`\``,
         })
         return
       }
@@ -1248,10 +1452,13 @@ export default function AIAssistant() {
       }
 
       // 9. GENERAL CHAT OR MODIFICATION
+      const wsCtx = getWorkspaceProjectContext({ phase: 'full_lifecycle', focus: message })
       const res = await sendChatMessage(message, chatMessages, localModel, aiTemperature, {
         activeCode: activeFile.code,
         activeFile: activeFile.name,
         activeLang: activeFile.lang,
+        projectInfo: wsCtx.projectInfo,
+        files: wsCtx.files,
       })
       const data = res.data || {}
       const responseContent = data.content || data.message || 'I have analyzed your request and executed the changes.'

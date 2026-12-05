@@ -8,14 +8,20 @@ import { isDBConnected } from '../config/db.js'
  */
 export async function chat(req, res) {
   try {
-    const { message, history = [], model, temperature, activeCode, activeFile, activeLang } = req.body
+    const { message, history = [], model, temperature, activeCode, activeFile, activeLang, projectInfo, files } = req.body
 
     if (!message || typeof message !== 'string') {
       return res.status(400).json({ error: 'message is required' })
     }
 
     const userId = req.user?.id || req.user?.email || 'DevUser'
-    const result = await chatWithAI(message, history, model, userId, temperature, { activeCode, activeFile, activeLang })
+    const result = await chatWithAI(message, history, model, userId, temperature, {
+      activeCode,
+      activeFile,
+      activeLang,
+      projectInfo,
+      files,
+    })
 
     // Persist chat session to MongoDB
     if (isDBConnected()) {

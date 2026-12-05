@@ -805,6 +805,10 @@ export async function chatWithAI(message, history = [], requestedModel, user = '
     }
 
     let promptWithContext = `${projectContext}\n\nDeveloper Request: ${message}`
+    if (context?.projectInfo?.name || (Array.isArray(context?.files) && context.files.length > 0)) {
+      const wsFiles = (context.files || []).map((f) => f.path || f.name || f).filter(Boolean).slice(0, 15)
+      promptWithContext += `\n\n[User Workspace Context]: Project=${context?.projectInfo?.name || 'Workspace'}, Stack=${context?.projectInfo?.framework || context?.activeLang || 'Multi-Language'}${wsFiles.length ? `, Open/Repo Files: ${wsFiles.join(', ')}` : ''}`
+    }
     if (context?.activeCode) {
       promptWithContext += `\n\n[Active Code in Editor (${context.activeFile || 'current file'})]:\n\`\`\`${context.activeLang || 'code'}\n${context.activeCode}\n\`\`\``
     }
