@@ -1342,66 +1342,180 @@ Use Markdown headings/bullets and inline backticks (\`code\`), never raw HTML ta
 /**
  * Autonomous AI Task Planner
  */
-export async function autoPlanTasks({ model, user = 'DevUser', temperature = 0.2, focus } = {}) {
+const LIFECYCLE_PHASE_LABELS = {
+  full_lifecycle: 'Full Project Lifecycle (End-to-End)',
+  requirements: 'Requirements & Planning',
+  architecture: 'Architecture & System Design',
+  implementation: 'Implementation & Core Coding',
+  testing: 'Testing, QA & Security',
+  deployment: 'Deployment, CI/CD & DevOps',
+  maintenance: 'Maintenance, Monitoring & Scaling',
+}
+
+function resolveProjectContext({
+  phase = 'full_lifecycle',
+  focus = '',
+  projectInfo = {},
+  activeFile = '',
+  activeLang = '',
+  activeCode = '',
+  code = '',
+  files = [],
+} = {}) {
+  const cleanFocus = (focus || projectInfo?.focus || '').trim()
+  const resolvedActiveFile = activeFile || projectInfo?.activeFile || ''
+  const resolvedActiveLang = activeLang || projectInfo?.activeLang || ''
+  const resolvedCode = (activeCode || code || '').trim()
+  const rawFiles = Array.isArray(files) && files.length > 0
+    ? files
+    : Array.isArray(projectInfo?.files)
+      ? projectInfo.files
+      : []
+  const fileNames = rawFiles
+    .map((f) => (typeof f === 'string' ? f : f?.path || f?.name))
+    .filter(Boolean)
+    .slice(0, 20)
+
+  const inferredName =
+    (projectInfo?.name && projectInfo.name !== 'workspace' ? projectInfo.name : '') ||
+    (cleanFocus ? cleanFocus.split(/\s+/).slice(0, 5).join(' ') : '') ||
+    (resolvedActiveFile ? `${resolvedActiveFile.replace(/\.[^.]+$/, '')} Project` : '') ||
+    'Software Project'
+
+  const phaseKey = LIFECYCLE_PHASE_LABELS[phase] ? phase : 'full_lifecycle'
+  const phaseLabel = LIFECYCLE_PHASE_LABELS[phaseKey]
+  const stackLabel = projectInfo?.framework || resolvedActiveLang || 'Multi-Language'
+
+  const contextLines = [
+    `Project Name: ${inferredName}`,
+    `Lifecycle Phase: ${phaseLabel}`,
+    `Tech Stack / Languages: ${stackLabel}`,
+  ]
+  if (projectInfo?.repository) contextLines.push(`Repository: ${projectInfo.repository}`)
+  if (cleanFocus) contextLines.push(`Project / Lifecycle Scope: ${cleanFocus}`)
+  if (fileNames.length > 0) contextLines.push(`Workspace Files: ${fileNames.join(', ')}`)
+  if (resolvedActiveFile) contextLines.push(`Active Editor File: ${resolvedActiveFile}${resolvedActiveLang ? ` (${resolvedActiveLang})` : ''}`)
+  if (resolvedCode) {
+    contextLines.push(`Active Code Snippet:\n\`\`\`${resolvedActiveLang || 'text'}\n${resolvedCode.slice(0, 3500)}\n\`\`\``)
+  }
+
+  return {
+    projectName: inferredName,
+    phaseKey,
+    phaseLabel,
+    stackLabel,
+    focus: cleanFocus,
+    repository: projectInfo?.repository || '',
+    activeFile: resolvedActiveFile,
+    activeLang: resolvedActiveLang,
+    code: resolvedCode,
+    fileNames,
+    contextBlock: contextLines.join('\n'),
+  }
+}
+
+function buildLifecycleFallbackTasks(ctx) {
+  const scope = ctx.focus || ctx.activeFile || ctx.projectName
+  const codeHint = ctx.activeFile ? ` (focusing on ${ctx.activeFile})` : ''
+  const byPhase = {
+    requirements: [
+      { title: `Define Functional & Non-Functional Requirements for ${ctx.projectName}`, description: `Document user stories, acceptance criteria, constraints, and measurable KPIs for ${scope}.`, priority: 'high' },
+      { title: `Specify Input/Output Contracts & Data Models`, description: `Map core entities, API request/response payloads, and error boundaries for ${scope}.`, priority: 'high' },
+      { title: `Identify Risks, Dependencies & Milestone Roadmap`, description: `Break ${ctx.projectName} into sprint deliverables with clear definition of done.`, priority: 'medium' },
+    ],
+    architecture: [
+      { title: `Design Modular Component & Service Architecture for ${ctx.projectName}`, description: `Define clean module boundaries, state flow, and separation of concerns${codeHint}.`, priority: 'high' },
+      { title: `Establish Database Schema, Indexing & Persistence Strategy`, description: `Design persistent data schemas, caching strategy, and backup/failover rules for ${scope}.`, priority: 'high' },
+      { title: `Define Security, Auth & Rate-Limiting Boundaries`, description: `Specify token validation, input sanitization, and access-control policies across entry points.`, priority: 'medium' },
+    ],
+    implementation: [
+      { title: `Implement Core Business Logic & Edge-Case Handling${codeHint}`, description: `Complete modular functions, input validation, and structured error handling for ${scope}.`, priority: 'high' },
+      { title: `Integrate API Contracts & Persistence Layer`, description: `Wire service handlers, request validation, and clean state synchronization for ${ctx.projectName}.`, priority: 'high' },
+      { title: `Refactor Shared Utilities & Remove Duplication`, description: `Extract reusable helpers and add clear docstrings across ${ctx.stackLabel} modules.`, priority: 'medium' },
+    ],
+    testing: [
+      { title: `Build Unit & Integration Test Suite for ${scope}`, description: `Verify happy paths, boundary values, malformed inputs, and failure recovery${codeHint}.`, priority: 'high' },
+      { title: `Run Security, Type-Safety & Performance Checks`, description: `Audit for injection risks, memory/latency bottlenecks, and unhandled promise/runtime errors.`, priority: 'high' },
+      { title: `Execute End-to-End Regression Checklist`, description: `Validate full user journeys and API status codes across ${ctx.projectName}.`, priority: 'medium' },
+    ],
+    deployment: [
+      { title: `Configure Production Build & Environment Variables for ${ctx.projectName}`, description: `Verify env secrets, CORS origins, and production bundle/startup scripts.`, priority: 'high' },
+      { title: `Set Up CI/CD Pipeline & Automated Quality Gates`, description: `Automate syntax/build checks and regression tests before merging to main.`, priority: 'high' },
+      { title: `Add Health Checks, Logging & Rollback Runbook`, description: `Monitor uptime/health endpoints and document rollback procedures for ${scope}.`, priority: 'medium' },
+    ],
+    maintenance: [
+      { title: `Set Up Runtime Monitoring, Error Tracking & Alerts`, description: `Track response latency, error rates, and resource utilization in ${ctx.projectName}.`, priority: 'high' },
+      { title: `Optimize Hot Paths, Caching & Dependency Updates`, description: `Profile slow queries/renders and patch outdated packages across ${ctx.stackLabel}.`, priority: 'medium' },
+      { title: `Update Runbooks & Post-Release Knowledge Base`, description: `Keep architecture notes, changelogs, and troubleshooting guides aligned with production.`, priority: 'low' },
+    ],
+    full_lifecycle: [
+      { title: `[Plan] Finalize Requirements & Scope for ${scope}`, description: `Define user stories, data schemas, and acceptance criteria for ${ctx.projectName}.`, priority: 'high' },
+      { title: `[Build] Implement Core Modules & Error Handling${codeHint}`, description: `Develop clean modular logic with defensive validation across ${ctx.stackLabel}.`, priority: 'high' },
+      { title: `[Test] Add Automated Unit & Integration Tests`, description: `Cover normal flows, edge cases, and error states for ${scope}.`, priority: 'medium' },
+      { title: `[Deploy] Prepare Production Config & CI/CD Checks`, description: `Verify environment configuration, health checks, and deployment pipeline.`, priority: 'medium' },
+    ],
+  }
+  return (byPhase[ctx.phaseKey] || byPhase.full_lifecycle).map((t) => ({ ...t, status: 'todo' }))
+}
+
+export async function autoPlanTasks({
+  model,
+  user = 'DevUser',
+  temperature = 0.2,
+  focus = '',
+  phase = 'full_lifecycle',
+  projectInfo = {},
+  activeFile = '',
+  activeLang = '',
+  activeCode = '',
+  code = '',
+  files = [],
+} = {}) {
   const modelKey = model || process.env.GEMINI_MODEL || 'gemini-3.8-flash'
   const targetModel = MODEL_MAP[modelKey] || 'gemini-3.8-flash'
 
-  let plannedTasks = [
-    {
-      title: 'Harden AppService with Optional Null-Safety',
-      description: 'Refactor getData() to eliminate potential NullPointerException and add defensive error logging.',
-      priority: 'high',
-      status: 'todo',
-    },
-    {
-      title: 'Implement JUnit 5 Unit Test Suite',
-      description: 'Write test cases covering happy path, null payload, and database timeout exceptions.',
-      priority: 'medium',
-      status: 'todo',
-    },
-    {
-      title: 'Configure In-Memory Caching with Caffeine',
-      description: 'Add @Cacheable annotation on read-heavy service endpoints to reduce latency.',
-      priority: 'low',
-      status: 'todo',
-    },
-    {
-      title: 'Setup GitHub Actions CI/CD Pipeline',
-      description: 'Automate build verification and automated Gemini PR code reviews on pull requests.',
-      priority: 'medium',
-      status: 'todo',
-    },
-  ]
+  const ctx = resolveProjectContext({
+    phase,
+    focus,
+    projectInfo,
+    activeFile,
+    activeLang,
+    activeCode,
+    code,
+    files,
+  })
 
-  // If Gemini is available, generate tailored tasks
+  let plannedTasks = buildLifecycleFallbackTasks(ctx)
+
+  // If Gemini is available, generate tailored tasks for this project & lifecycle phase
   if (ai && apiKey && !apiKey.includes('your_') && apiKey.length >= 10) {
     try {
-      const prompt = `Analyze this development project (core-service Java Spring Boot microservice with REST endpoints).
-Generate 3 to 4 actionable, priority-ordered development tasks to improve resilience, test coverage, and performance.
-Return in JSON format:
+      const prompt = `Plan 3 to 4 actionable, priority-ordered engineering tasks tailored specifically to the project context and lifecycle phase below (works for ANY software project—never invent unrelated frameworks).
+
+${ctx.contextBlock}
+
+Return strict JSON array only:
 [
-  { "title": "Task title", "description": "Short description", "priority": "high"|"medium"|"low" }
+  { "title": "Task title", "description": "Short actionable description", "priority": "high" | "medium" | "low" }
 ]`
-      const response = await callWithTimeout(
-        ai.models.generateContent({
-          model: targetModel,
-          contents: [{ role: 'user', parts: [{ text: prompt }] }],
-          config: {
-            systemInstruction: 'You are an autonomous engineering lead planning sprint tasks.',
-            temperature: 0.3,
-            maxOutputTokens: 1024,
-          },
-        }),
-        7000
-      )
-      const text = response.text || ''
+      const genResult = await generateContentWithFallback({
+        model: targetModel,
+        contents: [{ role: 'user', parts: [{ text: prompt }] }],
+        config: {
+          systemInstruction: 'You are an engineering lead planning concrete tasks across any software development lifecycle (SDLC) phase.',
+          temperature: 0.3,
+          maxOutputTokens: 1024,
+        },
+        timeoutMs: 9000,
+      })
+      const text = genResult.text || ''
       const match = text.match(/\[[\s\S]*\]/)
       if (match) {
         const parsed = JSON.parse(match[0])
         if (Array.isArray(parsed) && parsed.length > 0) {
-          plannedTasks = parsed.map((t) => ({
-            title: t.title || 'Development task',
-            description: t.description || '',
+          plannedTasks = parsed.slice(0, 5).map((t) => ({
+            title: String(t.title || 'Development task').trim(),
+            description: String(t.description || '').trim(),
             priority: ['high', 'medium', 'low'].includes(t.priority) ? t.priority : 'medium',
             status: 'todo',
           }))
@@ -1421,8 +1535,12 @@ Return in JSON format:
 
   return {
     success: true,
-    message: `AI Agent successfully planned and created ${created.length} development tasks.`,
-    tasks: created,
+    phase: ctx.phaseKey,
+    phaseLabel: ctx.phaseLabel,
+    projectName: ctx.projectName,
+    message: `AI Agent planned ${created.length} task(s) for "${ctx.projectName}" (${ctx.phaseLabel}).`,
+    createdTasks: created,
+    tasks: getAllTasks(),
   }
 }
 
@@ -1841,167 +1959,135 @@ Return your assessment in strict JSON format:
  * 5. Documentation Generator
  * Automatically creates: README, API docs, Installation guide, Project summary
  */
-export async function generateDocumentation({ docType = 'readme', code = '', projectInfo = {}, model, user = 'DevUser', temperature }) {
+export async function generateDocumentation({
+  docType = 'readme',
+  code = '',
+  projectInfo = {},
+  phase = 'full_lifecycle',
+  focus = '',
+  files = [],
+  activeFile = '',
+  activeLang = '',
+  model,
+  user = 'DevUser',
+  temperature,
+}) {
+  const ctx = resolveProjectContext({
+    phase,
+    focus,
+    projectInfo,
+    activeFile,
+    activeLang,
+    code,
+    files,
+  })
   const project = {
-    name: projectInfo.name || 'core-service',
-    framework: projectInfo.framework || 'Spring Boot 3.2 / Java 17',
-    repository: projectInfo.repository || 'karansinhpatil11/final-year-project',
+    name: ctx.projectName,
+    framework: ctx.stackLabel,
+    repository: ctx.repository || 'workspace-repo',
     ...projectInfo,
   }
 
-  let prompt = ''
-  let fallbackDoc = ''
-  let title = ''
-  let category = ''
+  const fileListMd = ctx.fileNames.length > 0
+    ? ctx.fileNames.map((f) => `- \`${f}\``).join('\n')
+    : '- Active project source files'
+  const goalLine = ctx.focus || `End-to-end delivery of ${project.name}`
 
-  switch (docType) {
-    case 'readme':
-      title = `${project.name} - README.md`
-      category = 'General'
-      prompt = `Generate a professional, production-grade README.md for project "${project.name}" (${project.framework}). Include badges, project overview, architectural diagram description, tech stack, prerequisites, getting started, and contribution guidelines.`
-      fallbackDoc = `# ${project.name}
-
-> Enterprise-grade microservice built with ${project.framework}.
-
-## 🚀 Overview
-${project.name} delivers resilient REST API endpoints and data access services for the Developer Assistant ecosystem. It features automated error recovery, side-by-side diff tracking, and integration with the Gemini AI Assistant.
-
-## 🛠️ Tech Stack
-- **Language**: Java 17 LTS
-- **Framework**: Spring Boot 3.2
-- **Build Tool**: Maven 3.9+
-- **Database**: MongoDB (localhost:27017)
-- **AI Integration**: Google Gemini 3.8 Flash
-
-## 📦 Getting Started
-\`\`\`bash
-git clone https://github.com/${project.repository}.git
-cd final-year-project/backend
-mvn clean install
-mvn spring-boot:run
-\`\`\`
-
-## 📚 API Endpoints
-- \`GET /api/status\` — System health & status check
-- \`GET /api/data\` — Retrieve application dataset with Optional null-safety
-`
-      break
-
-    case 'api_docs':
-      title = `${project.name} - REST API Documentation`
-      category = 'API'
-      prompt = `Generate comprehensive REST API Documentation for "${project.name}". Detail endpoints, HTTP methods, request headers, request parameters, response JSON schemas, status codes (200, 400, 401, 404, 500), and curl examples.`
-      fallbackDoc = `# REST API Specification: ${project.name}
-
-### Base URL: \`http://localhost:5000/api\`
-
----
-
-### 1. Health & Status
-- **Method**: \`GET\`
-- **Endpoint**: \`/status\`
-- **Description**: Returns real-time health metrics of the service.
-- **Response**: \`200 OK\`
-\`\`\`json
-{
-  "status": "UP",
-  "version": "1.0.0",
-  "timestamp": "2026-10-13T14:30:00Z"
-}
-\`\`\`
-
----
-
-### 2. Fetch Data
-- **Method**: \`GET\`
-- **Endpoint**: \`/data\`
-- **Description**: Retrieves data with defensive null handling.
-- **Response**: \`200 OK\`
-\`\`\`json
-{
-  "id": "item-101",
-  "payload": "Sample payload data",
-  "verified": true
-}
-\`\`\`
-- **Error Codes**:
-  - \`404 Not Found\`: When no record is present in the repository.
-  - \`500 Internal Error\`: When an unexpected database exception occurs.
-`
-      break
-
-    case 'installation':
-      title = `${project.name} - Installation & Setup Guide`
-      category = 'Installation'
-      prompt = `Create a step-by-step Installation and Deployment Guide for "${project.name}". Include system prerequisites, environment variables configuration, local database setup, build instructions, and verification steps.`
-      fallbackDoc = `# Installation & Setup Guide: ${project.name}
-
-## 1. Prerequisites
-- **JDK 17 or higher**: [Oracle OpenJDK](https://jdk.java.net/17/)
-- **Node.js 18+ & npm**: [NodeJS.org](https://nodejs.org/)
-- **MongoDB**: Running locally at \`mongodb://localhost:27017/\`
-- **Git**: 2.30+
-
-## 2. Environment Configuration
-Create \`backend/.env\` with:
-\`\`\`env
-PORT=5000
-MONGODB_URI=mongodb://localhost:27017/
-GEMINI_API_KEY=your_gemini_api_key_here
-GEMINI_MODEL=gemini-3.8-flash
-FRONTEND_URL=http://localhost:3000
-\`\`\`
-
-## 3. Build & Run
-\`\`\`bash
-# Backend
-cd backend
-npm install
-npm run dev
-
-# Frontend
-cd ../frontend
-npm install
-npm run dev
-\`\`\`
-
-## 4. Verification
-Visit \`http://localhost:3000\` and run health check \`curl http://localhost:5000/api/health\`.
-`
-      break
-
-    case 'summary':
-    default:
-      title = `${project.name} - Project Summary & Architecture`
-      category = 'Architecture'
-      prompt = `Generate a high-level Project Summary and Architecture Document for "${project.name}". Cover the problem statement, system architecture, key modules, data flow diagram description, and future milestones.`
-      fallbackDoc = `# Project Summary: ${project.name}
-
-## 1. Executive Summary
-The AI Developer Assistant is a pair-programming platform embedding autonomous code synthesis, bug detection, GitHub workflows, and documentation generation directly into an interactive IDE.
-
-## 2. Architectural Pillars
-1. **Frontend IDE Layer**: React 18, Tailwind CSS, Monaco-style editor, live terminal, and side-by-side git diff viewer.
-2. **Backend API Layer**: Express.js with JWT access & refresh token rotation, MongoDB persistence on localhost:27017.
-3. **AI Reasoning Engine**: Google Gemini 3.8 Flash model supporting multi-turn chat, code refactoring, and bug detection.
-4. **MCP Protocol Layer**: Model Context Protocol bridging GitHub, Documentation, and Project tasks.
-
-## 3. Milestones & Status
-- **Milestone**: Sprint 4 - Stabilization & AI Agent Capabilities
-- **Readiness Score**: 85%
-`
-      break
+  const docSpecs = {
+    srs_requirements: {
+      title: `${project.name} - Requirements & SRS`,
+      category: 'Requirements',
+      prompt: `Generate a clear Software Requirements Specification (SRS) for "${project.name}". Include Purpose & Scope, User Personas, Functional Requirements, Non-Functional Requirements (security, performance, reliability), Data Models, and Acceptance Criteria.`,
+      fallback: `# Requirements Specification (SRS): ${project.name}\n\n**Lifecycle Phase:** ${ctx.phaseLabel}\n**Scope / Goal:** ${goalLine}\n\n## 1. Purpose & Scope\nThis specification defines the functional and non-functional requirements for **${project.name}** (${project.framework}).\n\n## 2. Functional Requirements\n- **FR-1**: Support core user workflows for ${goalLine}.\n- **FR-2**: Validate all inputs and persist state reliably with clear error feedback.\n- **FR-3**: Expose clean interfaces across workspace modules.\n\n## 3. Non-Functional Requirements\n- **Security**: Input validation, least-privilege access, and safe credential handling.\n- **Reliability**: Graceful degradation and deterministic error reporting.\n- **Maintainability**: Modular structure across:\n${fileListMd}\n\n## 4. Acceptance Criteria\n- All core flows pass automated verification and edge-case checks.\n`,
+    },
+    architecture_design: {
+      title: `${project.name} - Architecture & Design`,
+      category: 'Architecture',
+      prompt: `Generate a System Architecture & Design Document for "${project.name}". Cover High-Level Architecture, Component Breakdown, Data Flow, Persistence/State Management, Security Boundaries, and Trade-offs.`,
+      fallback: `# Architecture & System Design: ${project.name}\n\n**Lifecycle Phase:** ${ctx.phaseLabel}\n**Tech Stack:** ${project.framework}\n\n## 1. High-Level Architecture\n**${project.name}** separates presentation, business logic, and data/external integration into clean modules so each lifecycle stage evolves independently.\n\n## 2. Workspace Modules\n${fileListMd}\n\n## 3. Data Flow\n1. Client/Caller submits validated input.\n2. Core service processes domain logic for ${goalLine}.\n3. Results and errors return with structured status metadata.\n\n## 4. Security & Resilience\n- Input boundary checks, environment-isolated secrets, and defensive error handling.\n`,
+    },
+    readme: {
+      title: `${project.name} - README.md`,
+      category: 'General',
+      prompt: `Generate a comprehensive, project-specific README.md for "${project.name}". Include Overview, Key Features, Tech Stack, Project Structure, Setup & Run Instructions, and Usage examples tailored strictly to the provided context.`,
+      fallback: `# ${project.name}\n\n> ${goalLine}\n\n**Lifecycle Focus:** ${ctx.phaseLabel} | **Stack:** ${project.framework}\n\n## Overview\n**${project.name}** provides modular components for ${goalLine}.\n\n## Project Files\n${fileListMd}\n\n## Getting Started\n1. Install prerequisites for **${project.framework}**.\n2. Configure required environment variables.\n3. Run the application and verify core workflows.\n`,
+    },
+    api_docs: {
+      title: `${project.name} - API & Interface Docs`,
+      category: 'API',
+      prompt: `Generate thorough API & Interface Documentation for "${project.name}". Detail endpoints or exported functions/interfaces, request/parameter schemas, response shapes, error codes, and usage examples tailored to the provided context.`,
+      fallback: `# API & Interface Documentation: ${project.name}\n\n**Lifecycle Phase:** ${ctx.phaseLabel}\n**Scope:** ${goalLine}\n\n## Core Interfaces\n- **Primary Module**: \`${ctx.activeFile || project.name}\` (${project.framework})\n\n## Request / Response Contract\n- **Success (\`200\` / \`201\`)**: Returns structured JSON payload for the requested operation.\n- **Validation Error (\`400\`)**: Returned when required fields or types fail validation.\n- **Server / Runtime Error (\`500\`)**: Returns diagnostic details without leaking secrets.\n`,
+    },
+    test_plan: {
+      title: `${project.name} - Test Plan & QA`,
+      category: 'Testing',
+      prompt: `Generate a complete Test Plan & QA Strategy for "${project.name}". Cover Test Scope, Unit/Integration/E2E Test Cases, Boundary & Negative Test Scenarios, Security Checks, and Release Criteria.`,
+      fallback: `# Test Plan & QA Strategy: ${project.name}\n\n**Lifecycle Phase:** ${ctx.phaseLabel}\n**Target Scope:** ${goalLine}\n\n## 1. Test Objectives\nVerify correctness, edge cases, and failure handling across:\n${fileListMd}\n\n## 2. Test Matrix\n- **Unit Tests**: Validate pure functions, boundary values, and null/empty inputs.\n- **Integration Tests**: Verify module contracts, error responses, and persistence.\n- **Regression & Smoke Checks**: Confirm critical user workflows pass before release.\n\n## 3. Exit Criteria\n- Zero critical/blocking defects and verified behavior across all target scenarios.\n`,
+    },
+    installation: {
+      title: `${project.name} - Installation & Setup`,
+      category: 'Installation',
+      prompt: `Generate a step-by-step Installation & Local Setup Guide for "${project.name}". Include Prerequisites, Environment Variables, Dependency Installation, Local Execution, and Troubleshooting tailored strictly to this project.`,
+      fallback: `# Installation & Setup Guide: ${project.name}\n\n**Stack:** ${project.framework}\n\n## 1. Prerequisites\nEnsure runtime tools for **${project.framework}** are installed.\n\n## 2. Environment Configuration\nCreate an environment config file (\`.env\`) with required ports, database URIs, and API keys.\n\n## 3. Install & Run\n1. Install project dependencies.\n2. Start the development server or compile \`${ctx.activeFile || 'entry module'}\`.\n3. Verify startup health and smoke tests.\n`,
+    },
+    deployment_guide: {
+      title: `${project.name} - Deployment & Runbook`,
+      category: 'Deployment',
+      prompt: `Generate a Production Deployment & Operations Runbook for "${project.name}". Cover Build Pipeline, Environment Secrets, Health Checks, Monitoring/Logging, and Rollback Procedures.`,
+      fallback: `# Deployment & Operations Runbook: ${project.name}\n\n**Lifecycle Phase:** ${ctx.phaseLabel}\n**Stack:** ${project.framework}\n\n## 1. Build & Release Checklist\n- Verify clean production build with zero unresolved warnings/errors.\n- Confirm all environment secrets and CORS/security headers are configured.\n\n## 2. Health & Monitoring\n- Probe service health endpoint after deploy.\n- Monitor error logs, latency, and resource usage.\n\n## 3. Rollback Procedure\nRevert to the previous verified release tag/commit if smoke checks fail.\n`,
+    },
+    summary: {
+      title: `${project.name} - Project Lifecycle Summary`,
+      category: 'Architecture',
+      prompt: `Generate an Executive Project Lifecycle Summary for "${project.name}". Summarize Problem Statement, Architecture, Current Progress/Modules, Risks, and Next Lifecycle Milestones.`,
+      fallback: `# Project Lifecycle Summary: ${project.name}\n\n**Current Phase:** ${ctx.phaseLabel}\n**Primary Focus:** ${goalLine}\n**Tech Stack:** ${project.framework}\n\n## Key Components\n${fileListMd}\n\n## Next Milestones\n- Validate requirements & design consistency.\n- Complete implementation and automated QA coverage.\n- Prepare deployment checklist and monitoring runbook.\n`,
+    },
   }
 
-  const result = await chatWithAI(prompt, [], model, user, temperature)
-  const content = result.content && result.content.length > 50 ? result.content : fallbackDoc
+  const spec = docSpecs[docType] || docSpecs.summary
+  let content = spec.fallback
+
+  if (ai && apiKey && !apiKey.includes('your_') && apiKey.length >= 10) {
+    try {
+      const targetModel = MODEL_MAP[model || process.env.GEMINI_MODEL || 'gemini-3.8-flash'] || 'gemini-3.8-flash'
+      const parsedTemp = parseFloat(temperature)
+      const resolvedTemp = !isNaN(parsedTemp) ? Math.min(Math.max(parsedTemp, 0.0), 1.0) : 0.25
+      const genResult = await generateContentWithFallback({
+        model: targetModel,
+        contents: [
+          {
+            role: 'user',
+            parts: [
+              {
+                text: `${spec.prompt}\n\nProject & Lifecycle Context:\n${ctx.contextBlock}\n\nWrite crisp, well-structured Markdown tailored ONLY to this project context (do not invent unrelated Java/Spring Boot services unless present in the context). Use backticks for code, never HTML tags.`,
+              },
+            ],
+          },
+        ],
+        config: {
+          systemInstruction: 'You are a senior software architect & technical writer creating accurate Markdown documentation for any software project across all SDLC phases.',
+          temperature: resolvedTemp,
+          maxOutputTokens: 3072,
+        },
+        timeoutMs: 11000,
+      })
+      const raw = String(genResult.text || '').replace(/<\/?code>/gi, '`').trim()
+      if (raw.length > 50) {
+        content = raw
+      }
+    } catch (err) {
+      console.warn('[Gemini Generate Docs Warning]', err.message)
+    }
+  }
 
   return {
     docType,
-    title,
-    category,
+    phase: ctx.phaseKey,
+    phaseLabel: ctx.phaseLabel,
+    title: spec.title,
+    category: spec.category,
     content,
-    tags: [project.name, docType, 'ai-generated', 'microservice'],
+    tags: [project.name, ctx.phaseKey, docType, 'ai-generated'].filter(Boolean),
   }
 }
 

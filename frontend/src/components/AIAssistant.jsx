@@ -32,19 +32,8 @@ import {
   PlusCircle,
   ShieldCheck,
 } from 'lucide-react'
-import {
-  sendChatMessage,
-  analyzeDiff,
-  codingAssist,
-  smartBugScan,
-  generateDocs,
-  reviewCodePR,
-  generatePRDescription,
-  githubAPI,
-  docAPI,
-  compilerAPI,
-  taskAPI,
-} from '../services/api'
+import { sendChatMessage, analyzeDiff, codingAssist, smartBugScan, generateDocs, reviewCodePR, generatePRDescription, githubAPI, docAPI, compilerAPI, taskAPI } from '../services/api'
+import { getWorkspaceProjectContext } from '../utils/workspaceContext'
 import { Icons8Icon, FileIcons8 } from './Icons8Icon'
 
 // ── Code Block Component ─────────────────────────────
@@ -798,15 +787,14 @@ export default function AIAssistant() {
     setGeneratedDoc(null)
     setDocSaved(false)
     const activeFile = getActiveFileInfo()
+    const wsCtx = getWorkspaceProjectContext({ phase: 'full_lifecycle' })
     try {
       const res = await generateDocs({
+        ...wsCtx,
         docType,
-        code: activeFile.code,
-        projectInfo: {
-          name: 'devsphereAI',
-          framework: 'Multi-Language DevSphere AI Studio',
-          repository: 'karansinhpatil11/devsphereAI',
-        },
+        code: activeFile.code || wsCtx.code,
+        activeFile: activeFile.name || wsCtx.activeFile,
+        activeLang: activeFile.lang || wsCtx.activeLang,
         saveToDocs: true,
         model: localModel,
         temperature: aiTemperature,
@@ -1055,9 +1043,13 @@ export default function AIAssistant() {
 
       // 5. DOCUMENTATION GENERATION TASK
       if (taskIntent.type === 'doc_generate') {
+        const wsCtx = getWorkspaceProjectContext({ phase: 'full_lifecycle', focus: message })
         const docRes = await generateDocs({
+          ...wsCtx,
           docType: taskIntent.docType || 'readme',
-          code: activeFile.code,
+          code: activeFile.code || wsCtx.code,
+          activeFile: activeFile.name || wsCtx.activeFile,
+          activeLang: activeFile.lang || wsCtx.activeLang,
           saveToDocs: true,
           model: localModel,
           temperature: aiTemperature,

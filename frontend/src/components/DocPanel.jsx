@@ -1,6 +1,18 @@
-import React, { useState, useEffect } from 'react'
+import React, { useState, useEffect, useRef } from 'react'
 import { docAPI, generateDocs } from '../services/api'
+import { PROJECT_LIFECYCLE_PHASES, getWorkspaceProjectContext } from '../utils/workspaceContext'
 import { BookOpen, Search, Plus, FileText, ChevronRight, ArrowLeft, Sparkles, Loader2, Trash2, CheckSquare } from 'lucide-react'
+
+const AI_DOC_TYPES = [
+  { id: 'srs_requirements', label: '📋 Requirements & SRS' },
+  { id: 'architecture_design', label: '🏗️ Architecture & Design' },
+  { id: 'readme', label: '📘 README.md' },
+  { id: 'api_docs', label: '📑 API & Interface Docs' },
+  { id: 'test_plan', label: '🧪 Test Plan & QA' },
+  { id: 'installation', label: '⚙️ Installation Guide' },
+  { id: 'deployment_guide', label: '🚀 Deployment & Runbook' },
+  { id: 'summary', label: '📊 Project Summary' },
+]
 
 export default function DocPanel() {
   const [docs, setDocs] = useState([])
@@ -9,7 +21,10 @@ export default function DocPanel() {
   const [loading, setLoading] = useState(false)
   const [showCreate, setShowCreate] = useState(false)
   const [showAiMenu, setShowAiMenu] = useState(false)
+  const [aiPhase, setAiPhase] = useState('full_lifecycle')
+  const [aiFocus, setAiFocus] = useState('')
   const [generatingAi, setGeneratingAi] = useState(false)
+  const aiMenuRef = useRef(null)
   const [newTitle, setNewTitle] = useState('')
   const [newCategory, setNewCategory] = useState('General')
   const [newContent, setNewContent] = useState('')
@@ -99,11 +114,25 @@ export default function DocPanel() {
     return () => window.removeEventListener('docs-updated', handleSync)
   }, [search])
 
+  useEffect(() => {
+    if (!showAiMenu) return
+    const handleOutside = (e) => {
+      if (aiMenuRef.current && !aiMenuRef.current.contains(e.target)) {
+        setShowAiMenu(false)
+      }
+    }
+    document.addEventListener('mousedown', handleOutside)
+    return () => document.removeEventListener('mousedown', handleOutside)
+  }, [showAiMenu])
+
   const handleAiGenerate = async (docType) => {
     setGeneratingAi(true)
     setShowAiMenu(false)
+    setErrorMsg('')
     try {
+      const contextPayload = getWorkspaceProjectContext({ phase: aiPhase, focus: aiFocus })
       const res = await generateDocs({
+        ...contextPayload,
         docType,
         saveToDocs: true,
       })
@@ -118,6 +147,7 @@ export default function DocPanel() {
         })
       }
     } catch (err) {
+      setErrorMsg(err.response?.data?.error || 'Failed to generate documentation.')
       console.error(err)
     } finally {
       setGeneratingAi(false)
@@ -198,7 +228,7 @@ export default function DocPanel() {
           <span className="text-[10px] text-ide-text/40 font-semibold uppercase tracking-wider">
             Documentation ({docs.length})
           </span>
-          <div className="flex items-center gap-1.5 relative">
+          <div className="flex items-center gap-1.5 relative" ref={aiMenuRef}>
             {docs.length > 0 && (
               <button
                 onClick={handleSelectAllToggle}
@@ -232,34 +262,51 @@ export default function DocPanel() {
 
             {/* AI Generator Dropdown Menu */}
             {showAiMenu && (
-              <div className="absolute top-full right-0 mt-1 w-48 bg-ide-panel border border-ide-border rounded-xl shadow-2xl z-50 p-1.5 text-xs slide-in">
-                <div className="px-2 py-1 text-[9px] text-ide-text/40 font-semibold uppercase tracking-wider border-b border-ide-border/50 mb-1">
-                  Auto-Generate with Gemini
+              <div className="absolute top-full right-0 mt-1 w-56 bg-ide-panel border border-ide-border rounded-xl shadow-2xl z-50 p-2 text-xs slide-in space-y-1.5">
+                <div className="flex items-center justify-between px-1 pb-1 border-b border-ide-border/50">
+                  <span className="text-[9px] text-ide-purple font-semibold uppercase tracking-wider">
+                    AI Lifecycle Docs
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => setShowAiMenu(false)}
+                    className="text-[10px] text-ide-text/40 hover:text-ide-text cursor-pointer"
+                  >
+                    ✕
+                  </button>
                 </div>
-                <button
-                  onClick={() => handleAiGenerate('readme')}
-                  className="w-full flex items-center gap-2 px-2 py-1.5 rounded-lg text-ide-text hover:text-ide-text-bright hover:bg-ide-border text-left cursor-pointer"
+
+                <select
+                  value={aiPhase}
+                  onChange={(e) => setAiPhase(e.target.value)}
+                  className="w-full bg-ide-bg border border-ide-border rounded-lg px-2 py-1 text-[11px] text-ide-text-bright outline-none focus:border-ide-purple cursor-pointer"
                 >
-                  <span>📘 README.md</span>
-                </button>
-                <button
-                  onClick={() => handleAiGenerate('api_docs')}
-                  className="w-full flex items-center gap-2 px-2 py-1.5 rounded-lg text-ide-text hover:text-ide-text-bright hover:bg-ide-border text-left cursor-pointer"
-                >
-                  <span>📑 REST API Docs</span>
-                </button>
-                <button
-                  onClick={() => handleAiGenerate('installation')}
-                  className="w-full flex items-center gap-2 px-2 py-1.5 rounded-lg text-ide-text hover:text-ide-text-bright hover:bg-ide-border text-left cursor-pointer"
-                >
-                  <span>⚙️ Installation Guide</span>
-                </button>
-                <button
-                  onClick={() => handleAiGenerate('summary')}
-                  className="w-full flex items-center gap-2 px-2 py-1.5 rounded-lg text-ide-text hover:text-ide-text-bright hover:bg-ide-border text-left cursor-pointer"
-                >
-                  <span>📊 Project Summary</span>
-                </button>
+                  {PROJECT_LIFECYCLE_PHASES.map((p) => (
+                    <option key={p.id} value={p.id}>
+                      {p.label}
+                    </option>
+                  ))}
+                </select>
+
+                <input
+                  type="text"
+                  value={aiFocus}
+                  onChange={(e) => setAiFocus(e.target.value)}
+                  placeholder="Project / topic (optional)..."
+                  className="w-full bg-ide-bg border border-ide-border rounded-lg px-2 py-1 text-[11px] text-ide-text-bright placeholder-ide-text/30 outline-none focus:border-ide-purple"
+                />
+
+                <div className="max-h-48 overflow-y-auto space-y-0.5 pt-0.5">
+                  {AI_DOC_TYPES.map((item) => (
+                    <button
+                      key={item.id}
+                      onClick={() => handleAiGenerate(item.id)}
+                      className="w-full flex items-center gap-2 px-2 py-1.5 rounded-lg text-ide-text hover:text-ide-text-bright hover:bg-ide-border text-left cursor-pointer text-[11px]"
+                    >
+                      <span>{item.label}</span>
+                    </button>
+                  ))}
+                </div>
               </div>
             )}
           </div>

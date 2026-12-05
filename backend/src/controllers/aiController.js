@@ -188,14 +188,32 @@ public class AppService {
  */
 export async function handleGenerateDocs(req, res) {
   try {
-    const { docType = 'readme', code, projectInfo, saveToDocs = true, model, temperature } = req.body
+    const {
+      docType = 'readme',
+      code,
+      activeCode,
+      projectInfo,
+      phase,
+      focus,
+      files,
+      activeFile,
+      activeLang,
+      saveToDocs = true,
+      model,
+      temperature,
+    } = req.body
     const user = req.user?.id || req.user?.email || 'DevUser'
 
     const { generateDocumentation } = await import('../services/aiService.js')
     const docResult = await generateDocumentation({
       docType,
-      code,
+      code: code || activeCode || '',
       projectInfo,
+      phase,
+      focus,
+      files,
+      activeFile,
+      activeLang,
       model,
       user,
       temperature,
@@ -256,10 +274,32 @@ export async function handleCodeReview(req, res) {
  */
 export async function handlePlanTasks(req, res) {
   try {
-    const { model, temperature, focus } = req.body || {}
+    const {
+      model,
+      temperature,
+      focus,
+      phase,
+      projectInfo,
+      activeFile,
+      activeLang,
+      activeCode,
+      code,
+      files,
+    } = req.body || {}
     const user = req.user?.id || req.user?.email || 'DevUser'
     const { autoPlanTasks } = await import('../services/aiService.js')
-    const result = await autoPlanTasks({ model, user, temperature, focus })
+    const result = await autoPlanTasks({
+      model,
+      user,
+      temperature,
+      focus,
+      phase,
+      projectInfo,
+      activeFile,
+      activeLang,
+      activeCode: activeCode || code || '',
+      files,
+    })
     return res.json(result)
   } catch (err) {
     console.error('[AI Plan Tasks Error]', err.message)

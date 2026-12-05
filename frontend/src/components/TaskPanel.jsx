@@ -1,11 +1,15 @@
 import React, { useState, useEffect } from 'react'
 import { taskAPI } from '../services/api'
-import { CheckSquare, Plus, Trash2, CheckCircle2, Clock, AlertCircle, Sparkles } from 'lucide-react'
+import { PROJECT_LIFECYCLE_PHASES, getWorkspaceProjectContext } from '../utils/workspaceContext'
+import { CheckSquare, Plus, Trash2, CheckCircle2, Clock, Sparkles } from 'lucide-react'
 
 export default function TaskPanel() {
   const [tasks, setTasks] = useState([])
   const [loading, setLoading] = useState(false)
   const [isPlanning, setIsPlanning] = useState(false)
+  const [showAiPlanner, setShowAiPlanner] = useState(false)
+  const [aiPhase, setAiPhase] = useState('full_lifecycle')
+  const [aiFocus, setAiFocus] = useState('')
   const [showAddModal, setShowAddModal] = useState(false)
   const [newTitle, setNewTitle] = useState('')
   const [newDesc, setNewDesc] = useState('')
@@ -34,16 +38,19 @@ export default function TaskPanel() {
     return () => window.removeEventListener('tasks-updated', handleSync)
   }, [])
 
-  const handleAIPlan = async () => {
+  const handleAIPlan = async (e) => {
+    if (e) e.preventDefault()
     setIsPlanning(true)
     setErrorMsg('')
     try {
-      const res = await taskAPI.planTasks()
+      const contextPayload = getWorkspaceProjectContext({ phase: aiPhase, focus: aiFocus })
+      const res = await taskAPI.planTasks(contextPayload)
       if (res.data?.tasks) {
         setTasks(res.data.tasks)
       } else {
         await fetchTasks()
       }
+      setShowAiPlanner(false)
     } catch (e) {
       setErrorMsg(e.response?.data?.error || 'Failed to plan tasks.')
       console.error(e)
@@ -158,9 +165,9 @@ export default function TaskPanel() {
             </button>
           )}
           <button
-            onClick={handleAIPlan}
+            onClick={() => setShowAiPlanner(!showAiPlanner)}
             disabled={isPlanning}
-            title="Auto-plan tasks using Gemini AI"
+            title="Auto-plan tasks for any project lifecycle phase with Gemini AI"
             className="flex items-center gap-1 text-[10px] px-2 py-0.5 rounded-md bg-ide-accent/15 border border-ide-accent/30 text-ide-accent hover:bg-ide-accent/25 transition-colors cursor-pointer disabled:opacity-50"
           >
             <Sparkles size={11} className={isPlanning ? 'animate-spin' : ''} />
@@ -219,6 +226,58 @@ export default function TaskPanel() {
           <span className="truncate">{errorMsg}</span>
           <button type="button" onClick={() => setErrorMsg('')} className="cursor-pointer hover:underline shrink-0">✕</button>
         </div>
+      )}
+
+      {/* AI Project Lifecycle Planner */}
+      {showAiPlanner && (
+        <form onSubmit={handleAIPlan} className="p-2.5 bg-ide-bg border-b border-ide-accent/30 flex flex-col gap-2 shrink-0 slide-in">
+          <div className="flex items-center justify-between">
+            <span className="text-[10px] font-semibold uppercase tracking-wider text-ide-accent">
+              AI Lifecycle Planner
+            </span>
+            <button
+              type="button"
+              onClick={() => setShowAiPlanner(false)}
+              className="text-[10px] text-ide-text/40 hover:text-ide-text cursor-pointer"
+            >
+              ✕
+            </button>
+          </div>
+          <select
+            value={aiPhase}
+            onChange={(e) => setAiPhase(e.target.value)}
+            className="w-full bg-ide-panel border border-ide-border rounded-lg px-2 py-1 text-[11px] text-ide-text-bright outline-none focus:border-ide-accent cursor-pointer"
+          >
+            {PROJECT_LIFECYCLE_PHASES.map((p) => (
+              <option key={p.id} value={p.id}>
+                {p.label}
+              </option>
+            ))}
+          </select>
+          <input
+            type="text"
+            placeholder="Project / goal (optional — uses workspace)..."
+            value={aiFocus}
+            onChange={(e) => setAiFocus(e.target.value)}
+            className="w-full bg-ide-panel border border-ide-border rounded-lg px-2.5 py-1 text-[11px] text-ide-text-bright placeholder-ide-text/30 outline-none focus:border-ide-accent"
+          />
+          <div className="flex justify-end gap-2">
+            <button
+              type="button"
+              onClick={() => setShowAiPlanner(false)}
+              className="px-2 py-1 rounded-lg text-[10px] text-ide-text/50 hover:text-ide-text cursor-pointer"
+            >
+              Cancel
+            </button>
+            <button
+              type="submit"
+              disabled={isPlanning}
+              className="px-2.5 py-1 bg-ide-accent hover:bg-ide-accent-hover text-black font-semibold rounded-lg text-[10px] transition-colors cursor-pointer disabled:opacity-50"
+            >
+              {isPlanning ? 'Planning...' : '✨ Generate Tasks'}
+            </button>
+          </div>
+        </form>
       )}
 
       {/* New Task Form Modal */}
